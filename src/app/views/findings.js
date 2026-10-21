@@ -6,7 +6,10 @@
  * FindingHistory, which is what makes the lifecycle metrics possible later.
  */
 
-import { el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration, combobox, modal } from '../ui.js';
+import {
+  el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration,
+  combobox, modal, programLabel, numberInput,
+} from '../ui.js';
 import {
   FINDING_STATUSES, SEVERITIES, VULN_TYPES, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
@@ -32,7 +35,7 @@ const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: n
 export function renderFindings(root, ctx) {
   const { programs, findings, settings, history, reload } = ctx;
   const currency = settings.defaultCurrency;
-  const programName = (id) => (id ? (programs.find((p) => p.id === id)?.name ?? 'Deleted program') : '—');
+  const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name, { noneLabel: '—' });
 
   // Newest discovery first, ties broken by creation sequence so the order never
   // wobbles between renders. The NUMBER is separate from the position: each
@@ -69,7 +72,7 @@ export function renderFindings(root, ctx) {
       el('option', { value: '', selected: ui.programFilter === '' || null }, 'No program'),
       programs.map((p) => el('option', {
         value: p.id, selected: ui.programFilter === p.id || null,
-      }, p.name))),
+      }, programLabel(p.id, p.name)))),
     el('button', {
       class: 'btn-primary btn-sm',
       onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
@@ -178,14 +181,21 @@ function renderEditor(finding, ctx) {
   const typeInput = typeCombo.input;
   const programSelect = el('select', {},
     el('option', { value: '' }, 'No program'),
-    programs.map((p) => el('option', {
-      value: p.id, selected: (values.programId ?? '') === p.id || null,
-    }, p.active ? p.name : `${p.name} (inactive)`)));
+    programs.map((p) => {
+      const label = programLabel(p.id, p.name);
+      return el('option', {
+        value: p.id, selected: (values.programId ?? '') === p.id || null,
+      }, p.active ? label : `${label} (inactive)`);
+    }));
   const severitySelect = el('select', {},
     SEVERITIES.map((s) => el('option', { value: s.id, selected: values.severity === s.id || null }, s.label)));
   const statusSelect = el('select', {},
     FINDING_STATUSES.map((s) => el('option', { value: s.id, selected: values.status === s.id || null }, s.label)));
-  const bountyInput = el('input', { type: 'number', min: '0', step: '0.01', value: String(values.bounty ?? 0) });
+  const bountyInput = numberInput({
+    value: values.bounty ? String(values.bounty) : '',
+    placeholder: '0',
+    title: 'Type any amount, decimals allowed',
+  });
   const currencySelect = el('select', {},
     CURRENCIES.map((c) => el('option', { value: c, selected: values.currency === c || null }, c)));
   const urlInput = el('input', { type: 'text', value: values.url ?? '', placeholder: 'https://…' });

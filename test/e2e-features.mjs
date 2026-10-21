@@ -408,7 +408,7 @@ await check('a time goal scoped to one target measures only that target', async 
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
   await page.selectOption('.editor-form select >> nth=0', 'time');
-  await page.fill('.editor-form input[type=number] >> nth=0', '60');
+  await page.fill('.editor-form .num-input >> nth=0', '60');
   await page.selectOption('.editor-form select >> nth=1', { label: 'Acme Corp' });
   await page.click('button:text("Create goal")');
   await page.waitForSelector('.goal-row');
@@ -424,7 +424,7 @@ await check('a financial goal measures bounties paid this month', async () => {
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
   await page.selectOption('.editor-form select >> nth=0', 'money');
-  await page.fill('.editor-form input[type=number] >> nth=0', '2000');
+  await page.fill('.editor-form .num-input >> nth=0', '2000');
   await page.click('button:text("Create goal")');
   await page.waitForFunction(() => document.querySelectorAll('.goal-row').length === 2);
   const cards = await page.$$eval('.goal-row', (ns) => ns.map((n) => n.textContent.replace(/\s+/g, ' ')));
@@ -459,7 +459,7 @@ await check('goals are per month: another month shows none', async () => {
 await check('a goal can be edited and deleted', async () => {
   await page.click('.goal-row button:text("Edit") >> nth=0');
   await page.waitForSelector('.editor-form');
-  await page.fill('.editor-form input[type=number] >> nth=0', '30');
+  await page.fill('.editor-form .num-input >> nth=0', '30');
   await page.click('button:text("Save goal")');
   await page.waitForTimeout(800);
   const cards = await page.$$eval('.goal-row', (ns) => ns.map((n) => n.textContent.replace(/\s+/g, ' ')));
@@ -733,6 +733,307 @@ await check('popup: every control is themed, none render pale', async () => {
   await pop.close();
 });
 
+/* ====================================================== TYPING & CHARTS == */
+
+await check('numeric fields accept typed and pasted values, no stepper', async () => {
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.view-head');
+  await page.click('button:text("+ New Goal")');
+  await page.waitForSelector('.editor-form');
+
+  const target = page.locator('.editor-form .num-input').first();
+  const attrs = await target.evaluate((n) => ({
+    type: n.type, inputMode: n.inputMode, readOnly: n.readOnly,
+    spinners: n.type === 'number',
+  }));
+  assert(attrs.type === 'text', `numeric fields must not be steppers (got ${attrs.type})`);
+  assert(!attrs.readOnly, 'the field must not be read-only');
+  assert(attrs.inputMode === 'decimal', `expected a decimal keypad hint, got ${attrs.inputMode}`);
+
+  await target.click();
+  await page.keyboard.type('12.5', { delay: 25 });
+  assert(await target.inputValue() === '12.5', 'typing a decimal must work');
+
+  await target.fill('');
+  await page.keyboard.type('12,5', { delay: 25 });
+  assert(await target.inputValue() === '12,5', 'a comma decimal must be accepted as typed');
+
+  // Paste.
+  await target.evaluate((n) => { n.value = '150.50'; n.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert(await target.inputValue() === '150.50', 'paste must work');
+
+  await page.keyboard.press('Escape');
+});
+
+await check('a comma decimal is saved as a real number', async () => {
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.view-head');
+  await page.click('button:text("+ New Goal")');
+  await page.waitForSelector('.editor-form');
+  await page.selectOption('.editor-form select >> nth=0', 'time');
+  await page.fill('.editor-form .num-input >> nth=0', '12,5');
+  await page.click('button:text("Create goal")');
+  await page.waitForTimeout(800);
+
+  const saved = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const rows = await repo.listGoals();
+    return rows[rows.length - 1];
+  });
+  assert(saved.target === 12.5, `expected 12.5, stored ${saved.target}`);
+});
+
+await check('an invalid target is rejected on save, not while typing', async () => {
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.view-head');
+  await page.click('button:text("+ New Goal")');
+  await page.waitForSelector('.editor-form');
+  await page.fill('.editor-form .num-input >> nth=0', 'abc');
+  assert(await page.inputValue('.editor-form .num-input >> nth=0') === 'abc',
+    'typing nonsense must not be blocked');
+  await page.click('button:text("Create goal")');
+  await page.waitForFunction(() => {
+    const t = document.getElementById('toast');
+    return t && !t.hidden && /must be a number/i.test(t.textContent);
+  }, null, { timeout: 6000 });
+  await page.keyboard.press('Escape');
+});
+
+await check('the goal deadline is days, with no date picker', async () => {
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.view-head');
+  await page.click('button:text("+ New Goal")');
+  await page.waitForSelector('.editor-form');
+
+  const dates = await page.$$eval('.editor-form input[type=date]', (ns) => ns.length);
+  assert(dates === 0, `the date picker should be gone, found ${dates}`);
+  const labels = await page.$$eval('.editor-form label', (ns) => ns.map((n) => n.textContent));
+  assert(labels.some((l) => /days/i.test(l)), `expected a days field: ${labels.join(' | ')}`);
+
+  await page.fill('.editor-form .num-input >> nth=0', '20');
+  await page.fill('.editor-form .num-input >> nth=1', '10');
+  await page.click('button:text("Create goal")');
+  await page.waitForTimeout(800);
+  const saved = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const rows = await repo.listGoals();
+    return rows[rows.length - 1];
+  });
+  assert(saved.days === 10, `expected days=10, got ${JSON.stringify(saved.days)}`);
+  assert(!('deadline' in saved), 'no date field should be stored');
+});
+
+await check('goal types read "Time" and "Bounty"', async () => {
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.view-head');
+  await page.click('button:text("+ New Goal")');
+  await page.waitForSelector('.editor-form');
+  const opts = await page.$$eval('.editor-form select >> nth=0',
+    (ns) => [...ns[0].options].map((o) => o.textContent));
+  assert(opts.some((o) => /Bounty/.test(o)), `expected a Bounty option: ${opts.join(',')}`);
+  assert(!opts.some((o) => /Financial/.test(o)), 'the old "Financial" label is still there');
+  assert(opts.some((o) => /Time/.test(o)), 'the Time option is missing');
+  await page.keyboard.press('Escape');
+});
+
+await check('time-only, bounty-only and mixed months show the right charts', async () => {
+  const titles = () => page.$$eval('.panel-head h3', (ns) => ns.map((n) => n.textContent));
+
+  // Start from a clean month with no goals at all.
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
+  });
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.view-head');
+  let seen = await titles();
+  assert(!seen.some((t) => /vs Goal/.test(t)), `no goals should mean no charts: ${seen.join(' | ')}`);
+
+  const addGoal = async (type, target) => {
+    await page.evaluate(async ([t, amount]) => {
+      const repo = await import('./../lib/repo.js');
+      const m = await import('./../lib/models.js');
+      const progs = await repo.listPrograms();
+      await repo.saveGoal({ month: m.monthKeyOf(), type: t, target: amount, programId: progs[0]?.id ?? null });
+    }, [type, target]);
+    await page.reload();
+    await page.waitForSelector('.goal-row');
+  };
+
+  await addGoal('time', 40);
+  seen = await titles();
+  assert(seen.includes('Time vs Goal by Target'), 'the time chart should appear');
+  assert(!seen.includes('Bounty vs Goal by Target'), 'no bounty goal means no bounty chart');
+
+  await addGoal('money', 3000);
+  seen = await titles();
+  assert(seen.includes('Time vs Goal by Target') && seen.includes('Bounty vs Goal by Target'),
+    `both charts expected: ${seen.join(' | ')}`);
+
+  // Bounty only.
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    for (const g of await repo.listGoals()) if (g.type === 'time') await repo.deleteGoal(g.id);
+  });
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  seen = await titles();
+  assert(seen.includes('Bounty vs Goal by Target'), 'the bounty chart should remain');
+  assert(!seen.includes('Time vs Goal by Target'), 'the time chart should be gone');
+});
+
+await check('bounty goal progress follows the finding, and updates at once', async () => {
+  const state = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const m = await import('./../lib/models.js');
+    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
+    // A program of its own, so no earlier finding contributes to this goal.
+    const own = await repo.saveProgram({ name: `Goal Source ${Date.now()}` });
+    await repo.saveGoal({ month: m.monthKeyOf(), type: 'money', target: 1000, programId: own.id });
+    const f = await repo.createFinding({
+      title: 'Bounty goal source', type: 'XSS', programId: own.id, status: 'reported', bounty: 400,
+    });
+    return { findingId: f.id };
+  });
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  let row = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
+  assert(/\$400/.test(row), `unpaid bounty should already count: ${row}`);
+
+  // Raise it.
+  await page.evaluate(async (id) => {
+    const repo = await import('./../lib/repo.js');
+    await repo.updateFinding(id, { bounty: 900 });
+  }, state.findingId);
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  row = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
+  assert(/\$900/.test(row), `raising the bounty should move the goal: ${row}`);
+
+  // Delete the finding entirely.
+  await page.evaluate(async (id) => {
+    const repo = await import('./../lib/repo.js');
+    await repo.deleteFinding(id);
+  }, state.findingId);
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  row = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
+  assert(/\$0 done/.test(row), `deleting it should remove the progress: ${row}`);
+});
+
+/* ================================================ PRIVACY: NAMES ======== */
+
+await check('privacy mode hides program names behind stable aliases', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const progs = await repo.listPrograms();
+    if (!progs.some((p) => p.name === 'Globex')) await repo.saveProgram({ name: 'Globex' });
+  });
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.table tbody tr');
+
+  const names = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    return (await repo.listPrograms()).map((p) => p.name);
+  });
+
+  const visible = await page.textContent('.panel:has(table)');
+  assert(names.some((n) => visible.includes(n)), 'names should be visible before the toggle');
+
+  await page.click('#privacy-toggle');
+  await page.waitForTimeout(400);
+  const hidden = await page.textContent('.panel:has(table)');
+  for (const n of names) {
+    assert(!hidden.includes(n), `program name "${n}" leaked while hidden`);
+  }
+  assert(/Program \d/.test(hidden), 'aliases should be shown instead');
+
+  // The same alias on another screen.
+  await page.goto(appUrl('#programs'));
+  await page.reload();
+  await page.waitForSelector('.table tbody tr');
+  const onPrograms = await page.textContent('.table');
+  for (const n of names) assert(!onPrograms.includes(n), `"${n}" leaked on the Programs view`);
+
+  const aliasOnFindings = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const ui = await import('./ui.js');
+    const progs = await repo.listPrograms();
+    return progs.map((p) => ui.aliasFor(p.id));
+  });
+  const unique = new Set(aliasOnFindings);
+  assert(unique.size === aliasOnFindings.length, 'each program needs its own alias');
+
+  // Search still works on hidden data.
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.table tbody tr');
+  const before = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  const term = await page.$eval('.table tbody tr .link-btn',
+    (n) => n.textContent.trim().split(' ')[0]);
+  await page.fill('.filter-search', term);
+  await page.waitForTimeout(300);
+  const after = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  assert(after > 0 && after <= before,
+    `search must still filter while hidden (term "${term}": ${before} -> ${after})`);
+  await page.fill('.filter-search', '');
+
+  // Turning it off restores the real names.
+  await page.click('#privacy-toggle');
+  await page.waitForTimeout(400);
+  const restored = await page.textContent('.panel:has(table)');
+  assert(names.some((n) => restored.includes(n)), 'names must come back');
+  assert(!/Program \d/.test(restored), 'aliases should be gone');
+});
+
+await check('privacy hides names in the popup too', async () => {
+  await page.click('#privacy-toggle');
+  await page.waitForTimeout(300);
+
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-names');
+  await pop.setViewportSize({ width: 340, height: 520 });
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  // Wait for the popup to have READ the shared flag rather than assuming the
+  // preference write had landed — otherwise this races the storage round trip.
+  await pop.waitForFunction(
+    () => document.getElementById('privacy-toggle')?.getAttribute('aria-pressed') === 'true',
+    null, { timeout: 6000 });
+
+  const names = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    return (await repo.listPrograms()).map((p) => p.name);
+  });
+  const leaks = await pop.evaluate((needles) => {
+    const found = [];
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3 && needles.some((n) => child.textContent.includes(n))) {
+          const el = child.parentElement;
+          found.push(`${el.tagName}#${el.id || ''}.${el.className || ''}: ${child.textContent.trim().slice(0, 40)}`);
+        } else if (child.nodeType === 1) walk(child);
+      }
+    };
+    walk(document.body);
+    return found;
+  }, names);
+  assert(leaks.length === 0, `program names leaked in the popup: ${leaks.join(' | ')}`);
+  const opts = await pop.$$eval('#program option', (ns) => ns.map((n) => n.textContent));
+  assert(opts.some((o) => /Program \d/.test(o)), `popup picker should show aliases: ${opts.join(',')}`);
+  await pop.close();
+
+  await page.click('#privacy-toggle');
+  await page.waitForTimeout(300);
+});
+
 /* ============================================================== LAYOUT === */
 
 await check('the page never scrolls — only the inner pane does', async () => {
@@ -754,6 +1055,12 @@ await check('the page never scrolls — only the inner pane does', async () => {
     const mk = m.monthKeyOf();
     for (let g = 0; g < 12; g++) {
       await repo.saveGoal({ month: mk, type: g % 2 ? 'money' : 'time', target: 10 * (g + 1) });
+    }
+    // One of each kind scoped to a program, so both charts have rows.
+    const progs = await repo.listPrograms();
+    if (progs[0]) {
+      await repo.saveGoal({ month: mk, type: 'time', target: 40, programId: progs[0].id });
+      await repo.saveGoal({ month: mk, type: 'money', target: 4000, programId: progs[0].id });
     }
   });
 
@@ -813,7 +1120,7 @@ await check('goals fit one screen: list and chart side by side', async () => {
   await page.reload();
   await page.waitForSelector('.goal-row');
   const r = await page.evaluate(() => {
-    const panels = [...document.querySelectorAll('.goals-body > .panel')];
+    const panels = [...document.querySelectorAll('.goals-body > .panel, .goals-body > .chart-stack')];
     const [a, b] = panels.map((n) => n.getBoundingClientRect());
     const svg = document.querySelector('.hbar-svg');
     const rows = document.querySelectorAll('.goal-row').length;
@@ -840,7 +1147,8 @@ await check('goals stack on a narrow screen', async () => {
   await page.reload();
   await page.waitForSelector('.goal-row');
   const stacked = await page.evaluate(() => {
-    const [a, b] = [...document.querySelectorAll('.goals-body > .panel')].map((n) => n.getBoundingClientRect());
+    const [a, b] = [...document.querySelectorAll('.goals-body > .panel, .goals-body > .chart-stack')]
+      .map((n) => n.getBoundingClientRect());
     return b.top >= a.bottom - 4;
   });
   assert(stacked, 'the panes should stack below 1100px');

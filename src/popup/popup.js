@@ -9,7 +9,9 @@
 import * as repo from '../lib/repo.js';
 import { bindDraftForm } from '../lib/drafts.js';
 // The very same component the dashboard uses, so the two cannot drift.
-import { combobox } from '../app/ui.js';
+import {
+  combobox, setProgramAliases, programLabel, setPrivacy as setPrivacyFlag,
+} from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
 import {
@@ -119,9 +121,12 @@ function buildTypeCombo(settings) {
 function syncPrivacyButton() {
   const btn = $('privacy-toggle');
   if (!btn) return;
+  setPrivacyFlag(state.hideBounties);
   btn.classList.toggle('is-on', state.hideBounties);
   btn.setAttribute('aria-pressed', String(state.hideBounties));
-  btn.title = state.hideBounties ? 'Bounties hidden — click to show' : 'Hide bounty amounts';
+  btn.title = state.hideBounties
+    ? 'Amounts and target names hidden — click to show'
+    : 'Hide bounty amounts and target names';
   btn.textContent = state.hideBounties ? '\u25CE' : '\u25C9';
 }
 
@@ -129,7 +134,7 @@ async function togglePrivacy() {
   state.hideBounties = !state.hideBounties;
   syncPrivacyButton();
   try {
-    await renderToday();
+    await render();
     await store.setPrefs({ hideBounties: state.hideBounties });
   } catch (err) {
     fail(err, 'saving privacy mode');
@@ -142,10 +147,12 @@ function renderProgramOptions() {
   const active = state.programs.filter((p) => p.active);
   // Inactive programs stay selectable only if one is currently chosen, so an
   // archived program never silently detaches from a session in progress.
-  const items = active.map((p) => ({ value: p.id, label: p.name }));
+  const items = active.map((p) => ({ value: p.id, label: programLabel(p.id, p.name) }));
   const prefsId = $('program').value || state.prefsProgramId;
   const chosen = state.programs.find((p) => p.id === prefsId);
-  if (chosen && !chosen.active) items.unshift({ value: chosen.id, label: `${chosen.name} (inactive)` });
+  if (chosen && !chosen.active) {
+    items.unshift({ value: chosen.id, label: `${programLabel(chosen.id, chosen.name)} (inactive)` });
+  }
 
   fillSelect($('program'), items, prefsId, {
     placeholder: items.length ? 'No program' : 'No programs yet — add one →',
@@ -160,8 +167,7 @@ function renderActivityOptions(selected) {
 }
 
 function programName(id) {
-  if (!id) return 'No program';
-  return state.programs.find((p) => p.id === id)?.name ?? 'Deleted program';
+  return programLabel(id, state.programs.find((p) => p.id === id)?.name);
 }
 
 function activityLabel(id) {
@@ -396,7 +402,9 @@ function toggleProgramForm(show) {
 
 function openFindingSheet() {
   const sheet = $('finding-sheet');
-  const items = state.programs.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }));
+  const items = state.programs
+    .filter((p) => p.active)
+    .map((p) => ({ value: p.id, label: programLabel(p.id, p.name) }));
   fillSelect($('fs-program'), items, $('program').value || state.prefsProgramId, { placeholder: 'No program' });
   fillSelect($('fs-severity'), SEVERITIES.map((s) => ({ value: s.id, label: s.label })), 'medium');
   $('fs-title').value = '';
@@ -450,6 +458,7 @@ async function boot() {
     ]);
     state.settings = settings;
     state.programs = programs;
+    setProgramAliases(programs);
     state.prefsProgramId = prefs.lastProgramId;
     state.prefsActivity = prefs.lastActivity;
     state.hideBounties = prefs.hideBounties === true;
@@ -501,7 +510,7 @@ store.onChange((changes) => {
     if (next !== state.hideBounties) {
       state.hideBounties = next;
       syncPrivacyButton();
-      renderToday().catch((err) => fail(err, 'syncing privacy'));
+      render().catch((err) => fail(err, 'syncing privacy'));
     }
   }
 });

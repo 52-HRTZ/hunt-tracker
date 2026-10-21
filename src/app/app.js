@@ -7,7 +7,10 @@
  * instant and every metric consistent with every other metric on screen.
  */
 
-import { el, clear, $, $$, toast, reportError, errorPanel, setPrivacy, isPrivate, releaseModalKeys } from './ui.js';
+import {
+  el, clear, $, $$, toast, reportError, errorPanel,
+  setPrivacy, isPrivate, releaseModalKeys, setProgramAliases, programLabel,
+} from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
 import { VULN_TYPES } from '../lib/models.js';
@@ -58,6 +61,9 @@ async function loadData() {
   state.active = state.data.active;
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
   setPrivacy(state.data.prefs.hideBounties === true);
+  // Aliases are derived from creation order, so they stay the same across
+  // screens and renders — a chart masked today matches one masked tomorrow.
+  setProgramAliases(state.data.programs);
   syncPrivacyButton();
 }
 
@@ -69,7 +75,9 @@ function syncPrivacyButton() {
   const on = isPrivate();
   btn.classList.toggle('is-on', on);
   btn.setAttribute('aria-pressed', String(on));
-  btn.title = on ? 'Bounties hidden — click to show' : 'Hide bounty amounts';
+  btn.title = on
+    ? 'Amounts and target names hidden — click to show'
+    : 'Hide bounty amounts and target names';
   // Open eye when amounts are visible, closed eye when they are masked.
   btn.textContent = on ? '\u25CE' : '\u25C9';
 }
@@ -169,7 +177,10 @@ function renderTimerChip() {
     host.append(el('span', { class: 'dim' }, 'No session running'));
     return;
   }
-  const programName = state.data?.programs.find((p) => p.id === state.active.programId)?.name ?? 'No program';
+  const programName = programLabel(
+    state.active.programId,
+    state.data?.programs.find((p) => p.id === state.active.programId)?.name,
+  );
   host.append(el('span', { class: 'timer-live' },
     el('span', { class: 'live-dot' }),
     el('span', { class: 'mono', id: 'chip-clock' }, formatClock(repo.elapsedOf(state.active))),

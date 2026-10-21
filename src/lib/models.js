@@ -136,8 +136,10 @@ export function makeFinding(input = {}) {
 }
 
 export const GOAL_TYPES = [
-  { id: 'time',  label: 'Time',      unit: 'hours', icon: '\u23F1' },
-  { id: 'money', label: 'Financial', unit: 'money', icon: '\u{1F4B0}' },
+  // The id stays 'money' so stored goals need no rewriting; only the label
+  // the user reads changed to "Bounty".
+  { id: 'time',  label: 'Time',   unit: 'hours', icon: '\u23F1' },
+  { id: 'money', label: 'Bounty', unit: 'money', icon: '\u{1F4B0}' },
 ];
 
 export const GOAL_TYPE_BY_ID = Object.fromEntries(GOAL_TYPES.map((t) => [t.id, t]));
@@ -155,7 +157,9 @@ export function makeGoal(input = {}) {
     type:      input.type  ?? 'time',            // 'time' | 'money'
     target:    Number(input.target) || 0,        // hours, or currency units
     programId: input.programId ?? null,          // null = all hunting
-    deadline:  input.deadline ?? null,           // 'YYYY-MM-DD' within the month
+    // "Finish within N days", counted from the first of the goal's month.
+    // Replaces the old date picker; null means "the whole month".
+    days:      input.days == null ? null : Math.max(1, Math.round(Number(input.days) || 0)) || null,
     createdAt: input.createdAt ?? now,
     updatedAt: now,
   };

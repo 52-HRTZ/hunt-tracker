@@ -5,7 +5,7 @@
 
 import {
   el, statTile, sectionCard, barList, columnChart, table,
-  money, num, pct, coarseDuration, pill, isPrivate,
+  money, num, pct, coarseDuration, pill, isPrivate, programLabel,
 } from '../ui.js';
 import {
   summarize, timeByActivity, byProgram, byType, bySeverity, byStatus,
@@ -123,7 +123,14 @@ export function renderDashboard(root, ctx) {
       format: (v, row) => `${formatDuration(v)}${row.sessions ? ` · ${row.sessions}` : ''}`,
     }));
 
-  const programRows = byProgram(inSessions, createdFindings, programs);
+  // Program names are as identifying as amounts, so privacy mode swaps in the
+  // stable aliases here too. Layout and metrics are untouched.
+  const relabel = (rows) => rows.map((r) => ({
+    ...r,
+    label: r.id ? programLabel(r.id, r.label) : r.label,
+  }));
+
+  const programRows = relabel(byProgram(inSessions, createdFindings, programs));
   const programPanel = sectionCard('Time by Program',
     barList(programRows.map((r) => ({
       ...r,
@@ -173,7 +180,7 @@ export function renderDashboard(root, ctx) {
       statTile('Triage → Payment', coarseDuration(lc.avgTimeToPaymentMs), { sub: `${lc.counted.payment} findings` }),
       statTile('Discovery → Paid', coarseDuration(lc.avgDiscoveryToPaidMs), { sub: `${lc.counted.discoveryToPaid} findings` })));
 
-  const responseRows = programResponse(findings, programs);
+  const responseRows = relabel(programResponse(findings, programs));
   const responsePanel = sectionCard('Program Response Time',
     barList(responseRows.map((r) => ({ ...r, color: 'var(--info)', note: `n=${r.n}` })), {
       format: (v) => coarseDuration(v),

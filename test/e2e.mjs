@@ -466,7 +466,7 @@ await check('a finding status change is persisted and recorded in history', asyn
 await check('a bounty and Paid status update the money metrics', async () => {
   await app.click('.quick-status button:text("→ Paid")');
   await app.waitForTimeout(400);
-  await app.fill('.editor-form input[type=number]', '500');
+  await app.fill('.editor-form .num-input', '500');
   await app.click('button:text("Save changes")');
   await app.waitForTimeout(400);
   const timeline = await app.textContent('.panel:has(h3:text("History"))');

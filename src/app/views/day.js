@@ -4,7 +4,7 @@
  * you see the individual sessions it was built from (and fix or delete one).
  */
 
-import { el, statTile, sectionCard, barList, money, num, toast, reportError } from '../ui.js';
+import { el, statTile, sectionCard, barList, money, num, toast, reportError, programLabel } from '../ui.js';
 import { dayReport, activeDayKeys } from '../../lib/analytics.js';
 import { formatDuration, formatDayLong, formatTimeOfDay, dateKey, addDays } from '../../lib/time.js';
 import * as repo from '../../lib/repo.js';
@@ -14,7 +14,7 @@ export function renderDay(root, ctx) {
   const key = dayKey ?? dateKey();
   const report = dayReport(key, sessions, findings, settings.activities);
   const currency = settings.defaultCurrency;
-  const programName = (id) => (id ? (programs.find((p) => p.id === id)?.name ?? 'Deleted program') : 'No program');
+  const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name);
   const activityLabel = (id) => settings.activities.find((a) => a.id === id)?.label ?? id;
 
   const days = activeDayKeys(sessions, findings);

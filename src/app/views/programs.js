@@ -6,7 +6,7 @@
  * their label and analytics stay honest.
  */
 
-import { el, table, money, num, toast, reportError, modal } from '../ui.js';
+import { el, table, money, num, toast, reportError, modal, programLabel, maskDetail } from '../ui.js';
 import { PLATFORMS } from '../../lib/models.js';
 import { formatDuration, dateKey } from '../../lib/time.js';
 import { byProgram } from '../../lib/analytics.js';
@@ -25,7 +25,7 @@ export function renderPrograms(root, ctx) {
     return [
       el('button', {
         class: 'link-btn', onClick: () => { ui.editingId = p.id; ui.creating = false; ctx.rerender(); },
-      }, p.name),
+      }, programLabel(p.id, p.name)),
       el('span', { class: 'dim' }, p.platform || '—'),
       el('span', { class: p.active ? 'tone-go' : 'dim' }, p.active ? 'Active' : 'Inactive'),
       formatDuration(s.value),

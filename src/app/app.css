@@ -369,3 +369,7 @@
 @media (max-width: 980px) {
   .day-body { grid-template-columns: 1fr; }
 }
+
+/* Two charts stack in the right-hand column; each scrolls on its own. */
+.chart-stack { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+.chart-stack > .panel { flex: 1; min-height: 0; }

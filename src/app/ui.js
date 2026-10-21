@@ -64,6 +64,41 @@ export const MASK = '\u2022\u2022\u2022\u2022';
 let privacyOn = false;
 
 /**
+ * Stable aliases for program names, so a screenshot taken in privacy mode is
+ * still readable: the same target is "Program 2" on every screen and in every
+ * chart. Ordered by creation, which never changes.
+ */
+let aliasById = new Map();
+
+export function setProgramAliases(programs = []) {
+  aliasById = new Map([...programs]
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || String(a.id).localeCompare(String(b.id)))
+    .map((p, i) => [p.id, `Program ${i + 1}`]));
+  return aliasById;
+}
+
+export function aliasFor(programId) {
+  if (!programId) return 'No program';
+  return aliasById.get(programId) ?? 'Program ?';
+}
+
+/**
+ * The name to show for a program. Privacy mode swaps in the alias — names are
+ * as identifying as amounts when the point is a shareable screenshot.
+ */
+export function programLabel(programId, fallbackName = null, { noneLabel = 'No program' } = {}) {
+  if (!programId) return noneLabel;
+  if (privacyOn) return aliasFor(programId);
+  return fallbackName ?? 'Deleted program';
+}
+
+/** Mask a URL, domain or scope string while privacy mode is on. */
+export function maskDetail(text) {
+  if (!privacyOn) return text;
+  return text ? MASK : text;
+}
+
+/**
  * Privacy mode is enforced HERE, in the one function every view uses to render
  * money. Gating the formatter rather than each call site means a new money
  * readout cannot forget to respect it — and time formatting is untouched, so
@@ -459,4 +494,33 @@ export function releaseModalKeys() {
     document.removeEventListener('keydown', modalEscHandler);
     modalEscHandler = null;
   }
+}
+
+
+/* ---------------------------------------------------------- number input -- */
+
+/**
+ * A numeric field you can always type into.
+ *
+ * Deliberately a text input: no spinner to step, no wheel-scroll surprises,
+ * and no silent rejection of "12,5". Validation belongs to the save handler.
+ */
+export function numberInput({
+  value = '',
+  placeholder = '',
+  integer = false,
+  id = null,
+  title = null,
+} = {}) {
+  return el('input', {
+    type: 'text',
+    inputmode: integer ? 'numeric' : 'decimal',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    class: 'num-input',
+    value: value === null || value === undefined ? '' : String(value),
+    placeholder,
+    id,
+    title,
+  });
 }

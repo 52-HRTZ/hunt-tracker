@@ -381,22 +381,34 @@ export function daysInMonth(monthKeyStr) {
 }
 
 /**
- * The last day a goal may run to: its explicit deadline, or the final day of
- * its month. Returned as an epoch ms at the END of that day, so a goal due
- * "today" still has today to be finished in.
+ * The last day a goal may run to: `days` counted from the first of its month,
+ * or the end of the month when no limit is set. Returned as an epoch ms at the
+ * END of that day, so a goal due "today" still has today to be finished in.
  */
 export function goalDeadlineEnd(goal) {
   const { from, to } = monthRange(goal.month);
   if (!from) return 0;
-  if (goal.deadline) {
-    const [y, m, d] = String(goal.deadline).split('-').map(Number);
-    if (y && m && d) {
-      const end = new Date(y, m - 1, d + 1).getTime(); // exclusive end of that day
-      // A deadline outside its own month is clamped rather than trusted.
-      return Math.min(Math.max(end, from), to);
-    }
+  const days = Number(goal.days);
+  if (Number.isFinite(days) && days > 0) {
+    const start = new Date(from);
+    // Day 1 is the first of the month, so N days ends at the start of day N+1.
+    const end = new Date(start.getFullYear(), start.getMonth(), 1 + days).getTime();
+    // A window longer than the month is simply the month.
+    return Math.min(end, to);
   }
   return to;
+}
+
+/**
+ * Which date decides the month a bounty belongs to.
+ *
+ * The payment date when the finding records one, otherwise the day it was
+ * discovered. That way a bounty you have entered but not yet marked paid still
+ * counts toward the month you earned it in, and a payment that lands weeks
+ * later moves to the month the money actually arrived.
+ */
+export function bountyDateOf(finding) {
+  return paidAtOf(finding) ?? finding.createdAt;
 }
 
 /**
@@ -428,10 +440,13 @@ export function goalProgress(goal, sessions = [], findings = [], now = Date.now(
 
   let done = 0;
   if (goal.type === 'money') {
-    const paid = findings.filter((f) => f.status === 'paid'
+    // Whatever bounty is recorded on the finding counts, whether or not the
+    // status has been moved to "paid" yet — the number the user typed is the
+    // number the goal tracks.
+    const earned = findings.filter((f) => (Number(f.bounty) || 0) > 0
       && (!scoped || f.programId === scoped)
-      && inRange(paidAtOf(f), from, to));
-    done = sumMoney(paid.map((f) => f.bounty));
+      && inRange(bountyDateOf(f), from, to));
+    done = sumMoney(earned.map((f) => f.bounty));
   } else {
     const ms = sessions
       .filter((s) => (!scoped || s.programId === scoped) && inRange(s.startTime, from, to))
@@ -458,6 +473,55 @@ export function goalProgress(goal, sessions = [], findings = [], now = Date.now(
     from,
     to,
   };
+}
+
+/**
+ * Bounty recorded per program inside a month, joined with that program's
+ * bounty goal. Drives the "bounty vs goal" chart. An unscoped goal appears as
+ * a single "All hunting" row so the overall target is visible too.
+ */
+export function monthBountyByProgram(monthKeyStr, findings = [], programs = [], goals = []) {
+  const { from, to } = monthRange(monthKeyStr);
+  const names = new Map(programs.map((p) => [p.id, p.name]));
+  const rows = new Map();
+
+  const row = (id) => {
+    if (!rows.has(id)) {
+      rows.set(id, {
+        id,
+        label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
+        amount: 0,
+        goal: 0,
+      });
+    }
+    return rows.get(id);
+  };
+
+  const monthFindings = findings.filter((f) => (Number(f.bounty) || 0) > 0
+    && inRange(bountyDateOf(f), from, to));
+
+  for (const f of monthFindings) {
+    const r = row(f.programId ?? null);
+    r.amount = sumMoney([r.amount, f.bounty]);
+  }
+
+  let overall = null;
+  for (const g of goals) {
+    if (g.month !== monthKeyStr || g.type !== 'money') continue;
+    if (g.programId) {
+      row(g.programId).goal = sumMoney([row(g.programId).goal, g.target]);
+    } else {
+      overall = overall ?? { id: '__all__', label: 'All hunting', amount: 0, goal: 0 };
+      overall.goal = sumMoney([overall.goal, g.target]);
+    }
+  }
+
+  const out = [...rows.values()].sort((a, b) => (b.goal || b.amount) - (a.goal || a.amount));
+  if (overall) {
+    overall.amount = sumMoney(monthFindings.map((f) => f.bounty));
+    out.unshift(overall);
+  }
+  return out;
 }
 
 /**

@@ -13,7 +13,7 @@
 import { DEFAULT_SETTINGS, SCHEMA_VERSION, makeHistoryEntry } from './models.js';
 
 const DB_NAME = 'bug-hunt-tracker';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 export const STORE = {
   PROGRAMS: 'programs',
@@ -90,6 +90,28 @@ export function openDB() {
         if (!goalsStore.indexNames.contains('type')) {
           goalsStore.createIndex('type', 'type', { unique: false });
         }
+      }
+      if (from < 4) {
+        // The goal deadline became "within N days" instead of a date. Convert
+        // every stored date to the equivalent day-of-month so no goal loses
+        // its deadline, then drop the old field.
+        const goalsStore = event.target.transaction.objectStore(STORE.GOALS);
+        const cursorReq = goalsStore.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          const goal = cursor.value;
+          if (goal && goal.deadline && goal.days == null) {
+            const day = Number(String(goal.deadline).split('-')[2]);
+            goal.days = Number.isFinite(day) && day > 0 ? day : null;
+            delete goal.deadline;
+            cursor.update(goal);
+          } else if (goal && 'deadline' in goal) {
+            delete goal.deadline;
+            cursor.update(goal);
+          }
+          cursor.continue();
+        };
       }
       // Future migrations append `if (from < N) { ... }` blocks here.
     };

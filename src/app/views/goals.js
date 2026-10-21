@@ -9,12 +9,16 @@
 
 import {
   el, svgEl, money, num, toast, reportError, isPrivate, MASK, modal,
+  numberInput, programLabel,
 } from '../ui.js';
 import { GOAL_TYPES, GOAL_TYPE_BY_ID, monthKeyOf } from '../../lib/models.js';
-import { formatDuration, formatMonthLong, dateKey } from '../../lib/time.js';
-import { goalProgress, monthTimeByProgram, monthRange, daysInMonth } from '../../lib/analytics.js';
+import { formatDuration, formatMonthLong } from '../../lib/time.js';
+import {
+  goalProgress, monthTimeByProgram, monthBountyByProgram, daysInMonth,
+} from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
 import { bindDraftForm } from '../../lib/drafts.js';
+import { validateNumber, formatNumberValue } from '../../lib/numbers.js';
 import * as store from '../../lib/store.js';
 
 const ui = { editingId: null, creating: false, month: null };
@@ -46,9 +50,8 @@ export function renderGoals(root, ctx) {
   ui.month = month;
 
   const monthGoals = (goals ?? []).filter((g) => g.month === month);
-  const programName = (id) => (id
-    ? (programs.find((p) => p.id === id)?.name ?? 'Deleted program')
-    : 'All hunting');
+  const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name,
+    { noneLabel: 'All hunting' });
 
   /* ---------------------------------------------------------- month nav -- */
 
@@ -139,15 +142,31 @@ export function renderGoals(root, ctx) {
           p.complete
             ? ' · reached'
             : (pace ? ` · needs ${pace}` : (p.daysLeft ? '' : ' · overdue'))),
-        goal.deadline ? el('span', { class: 'dim' }, ` · by ${goal.deadline}`) : null));
+        goal.days ? el('span', { class: 'dim' }, ` · within ${goal.days}d`) : null));
   }
 
   /* -------------------------------------------------------------- chart -- */
 
-  const chartRows = monthTimeByProgram(month, sessions, programs, goals ?? []);
-  const chartCard = el('section', { class: 'panel panel-fill' },
-    el('div', { class: 'panel-head' }, el('h3', {}, 'Time vs Goal by Target')),
-    el('div', { class: 'scroll-pane' }, hoursChart(chartRows)));
+  // Time and bounty are never mixed in one chart, and a chart for a kind of
+  // goal the month does not have is simply not drawn.
+  const hasTimeGoals = monthGoals.some((g) => g.type === 'time');
+  const hasBountyGoals = monthGoals.some((g) => g.type === 'money');
+
+  const charts = [];
+  if (hasTimeGoals) {
+    const rows = monthTimeByProgram(month, sessions, programs, goals ?? [])
+      .map((r) => ({ ...r, label: programName(r.id) }));
+    charts.push(el('section', { class: 'panel panel-fill' },
+      el('div', { class: 'panel-head' }, el('h3', {}, 'Time vs Goal by Target')),
+      el('div', { class: 'scroll-pane' }, hoursChart(rows))));
+  }
+  if (hasBountyGoals) {
+    const rows = monthBountyByProgram(month, findings, programs, goals ?? [])
+      .map((r) => ({ ...r, label: r.id === '__all__' ? 'All hunting' : programName(r.id) }));
+    charts.push(el('section', { class: 'panel panel-fill' },
+      el('div', { class: 'panel-head' }, el('h3', {}, 'Bounty vs Goal by Target')),
+      el('div', { class: 'scroll-pane' }, bountyChart(rows, currency))));
+  }
 
   /* --------------------------------------------------------------- head -- */
 
@@ -172,7 +191,9 @@ export function renderGoals(root, ctx) {
           class: 'btn-primary btn-sm',
           onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
         }, '+ New Goal'))),
-    el('div', { class: 'fixed-body goals-body' }, goalsCard, chartCard)));
+    el('div', { class: charts.length ? 'fixed-body goals-body' : 'fixed-body' },
+      goalsCard,
+      charts.length ? el('div', { class: 'stack chart-stack' }, charts) : null)));
 
   // The form is a dialog, so it cannot push the content down.
   if (ui.creating) root.append(renderEditor(null, ctx, month));
@@ -189,29 +210,65 @@ export function renderGoals(root, ctx) {
  * Horizontal bars: hours logged per target against that target's time goal.
  * Hand-drawn SVG — the theme's own tokens, and nothing to install.
  */
+/**
+ * Bounty logged against the bounty goal per target. Same compact geometry as
+ * the time chart, but it never shares a chart with hours: an amount and a
+ * duration have nothing comparable about them.
+ */
+export function bountyChart(rows, currency = 'USD') {
+  const data = rows.filter((r) => r.amount > 0 || r.goal > 0);
+  if (!data.length) return el('div', { class: 'empty empty-compact' }, 'No bounty recorded this month');
+  const hidden = isPrivate();
+  return barRows(data.map((r) => ({
+    label: r.label,
+    value: r.amount,
+    goal: r.goal,
+    // Privacy mode withholds the bar as well as the figure: its length is the
+    // amount. The row stays so the target is still listed.
+    masked: hidden,
+    valueText: hidden ? MASK : (r.goal > 0
+      ? `${money(r.amount, currency)} / ${money(r.goal, currency)}`
+      : money(r.amount, currency)),
+    title: `${r.label} — ${money(r.amount, currency)} recorded`,
+    goalTitle: r.goal > 0 ? `Goal ${money(r.goal, currency)}` : null,
+  })), { valueWidth: 118 });
+}
+
 export function hoursChart(rows) {
   const data = rows.filter((r) => r.hours > 0 || r.goal > 0);
   if (!data.length) return el('div', { class: 'empty empty-compact' }, 'No time logged this month');
+  return barRows(data.map((r) => ({
+    label: r.label,
+    value: r.hours,
+    goal: r.goal,
+    masked: false,
+    valueText: r.goal > 0 ? `${r.hours.toFixed(1)} / ${r.goal}h` : `${r.hours.toFixed(1)}h`,
+    title: `${r.label} — ${r.hours.toFixed(1)}h logged`,
+    goalTitle: r.goal > 0 ? `Goal ${r.goal}h` : null,
+  })), { valueWidth: 78 });
+}
 
-  // Deliberately dense: body-sized labels, thin bars and tight rows, so the
-  // chart reads as part of the app rather than a poster.
+/**
+ * The shared compact bar: body-sized label, a thin bar, a goal tick and the
+ * value on the right. Deliberately dense so a chart reads as part of the app.
+ */
+function barRows(data, { valueWidth = 78 } = {}) {
   const ROW_H = 22;
   const BAR_H = 9;
   const LABEL_W = 96;
-  const VALUE_W = 78;
   const width = 560;
-  const barW = width - LABEL_W - VALUE_W;
+  const barW = width - LABEL_W - valueWidth;
   const height = data.length * ROW_H;
-  const max = Math.max(...data.map((r) => Math.max(r.hours, r.goal)), 1);
+  const max = Math.max(...data.map((r) => Math.max(r.value, r.goal)), 1);
   const trim = (t) => (t.length > 14 ? `${t.slice(0, 13)}\u2026` : t);
 
   const bars = data.map((r, i) => {
     const y = i * ROW_H;
     const mid = y + ROW_H / 2;
     const barY = mid - BAR_H / 2;
-    const hoursW = Math.max(r.hours > 0 ? 2 : 0, (r.hours / max) * barW);
+    const fillW = r.masked ? 0 : Math.max(r.value > 0 ? 2 : 0, (r.value / max) * barW);
     const goalX = LABEL_W + (r.goal / max) * barW;
-    const met = r.goal > 0 && r.hours >= r.goal;
+    const met = r.goal > 0 && r.value >= r.goal;
 
     return svgEl('g', {},
       svgEl('text', {
@@ -222,21 +279,23 @@ export function hoursChart(rows) {
       svgEl('rect', {
         x: LABEL_W, y: barY, width: barW, height: BAR_H, rx: 3, fill: 'var(--bg-input)',
       }),
-      svgEl('rect', {
-        x: LABEL_W, y: barY, width: hoursW.toFixed(1), height: BAR_H, rx: 3,
-        fill: met ? 'var(--go)' : 'var(--accent)',
-      }, svgEl('title', {}, `${r.label} — ${r.hours.toFixed(1)}h logged`)),
-      r.goal > 0
+      fillW > 0
+        ? svgEl('rect', {
+          x: LABEL_W, y: barY, width: fillW.toFixed(1), height: BAR_H, rx: 3,
+          fill: met ? 'var(--go)' : 'var(--accent)',
+        }, svgEl('title', {}, r.title))
+        : null,
+      r.goal > 0 && !r.masked
         ? svgEl('line', {
           x1: goalX.toFixed(1), y1: barY - 3, x2: goalX.toFixed(1), y2: barY + BAR_H + 3,
           stroke: 'var(--text)', 'stroke-width': '1.5',
-        }, svgEl('title', {}, `Goal ${r.goal}h`))
+        }, r.goalTitle ? svgEl('title', {}, r.goalTitle) : null)
         : null,
 
       svgEl('text', {
         x: width, y: mid + 4, 'text-anchor': 'end',
         fill: 'var(--text)', 'font-size': '11.5',
-      }, r.goal > 0 ? `${r.hours.toFixed(1)} / ${r.goal}h` : `${r.hours.toFixed(1)}h`));
+      }, r.valueText));
   });
 
   return el('div', { class: 'chart' },
@@ -244,10 +303,10 @@ export function hoursChart(rows) {
       viewBox: `0 0 ${width} ${height}`,
       class: 'hbar-svg',
       role: 'img',
-      'aria-label': `Hours against goal for ${data.length} targets`,
+      'aria-label': `${data.length} targets against goal`,
     }, bars),
     el('div', { class: 'chart-axis dim' },
-      el('span', {}, 'Bar = hours logged'),
+      el('span', {}, 'Bar = recorded'),
       el('span', {}, 'Line = goal')));
 }
 
@@ -256,20 +315,26 @@ export function hoursChart(rows) {
 function renderEditor(goal, ctx, month) {
   const { programs, reload } = ctx;
   const isNew = !goal;
-  const values = goal ?? { type: 'time', target: '', programId: null, deadline: '' };
-  const { from, to } = monthRange(month);
-  const monthFirst = dateKey(from);
-  const monthLast = dateKey(to - 1);
+  const values = goal ?? { type: 'time', target: '', programId: null, days: null };
+  const maxDays = daysInMonth(month);
 
   const typeSelect = el('select', {},
     GOAL_TYPES.map((t) => el('option', {
       value: t.id, selected: values.type === t.id || null,
     }, `${t.icon} ${t.label}`)));
 
-  const targetInput = el('input', {
-    type: 'number', min: '1', step: 'any',
-    value: values.target ? String(values.target) : '',
+  // Plain text fields: type or paste any number, including "12,5".
+  const targetInput = numberInput({
+    value: formatNumberValue(values.target),
     placeholder: '100',
+    title: 'Type any number, decimals allowed',
+  });
+
+  const daysInput = numberInput({
+    value: formatNumberValue(values.days),
+    placeholder: `whole month (${maxDays})`,
+    integer: true,
+    title: `Finish within this many days, counted from the 1st (max ${maxDays})`,
   });
 
   const programSelect = el('select', {},
@@ -279,29 +344,6 @@ function renderEditor(goal, ctx, month) {
       .map((p) => el('option', {
         value: p.id, selected: (values.programId ?? '') === p.id || null,
       }, p.active ? p.name : `${p.name} (inactive)`)));
-
-  const deadlineInput = el('input', {
-    type: 'date',
-    value: values.deadline ?? '',
-    min: monthFirst,
-    max: monthLast,
-  });
-
-  // "Within the next N days" is just a faster way to fill the same date.
-  const withinInput = el('input', {
-    type: 'number', min: '1', max: String(daysInMonth(month)), placeholder: 'N days',
-  });
-  const applyWithin = () => {
-    const n = Number(withinInput.value);
-    if (!n || n < 1) return;
-    const base = Math.max(Date.now(), from);
-    const d = new Date(base);
-    d.setDate(d.getDate() + n - 1);
-    const key = dateKey(Math.min(d.getTime(), to - 1));
-    deadlineInput.value = key;
-    deadlineInput.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-  withinInput.addEventListener('change', applyWithin);
 
   const targetLabel = el('label', {}, values.type === 'money' ? 'Target amount' : 'Target hours');
   typeSelect.addEventListener('change', () => {
@@ -313,7 +355,7 @@ function renderEditor(goal, ctx, month) {
   const draft = bindDraftForm({
     formId: isNew ? `goal:new:${month}` : `goal:${goal.id}`,
     fields: {
-      type: typeSelect, target: targetInput, programId: programSelect, deadline: deadlineInput,
+      type: typeSelect, target: targetInput, programId: programSelect, days: daysInput,
     },
     onRestore: () => {
       targetLabel.textContent = typeSelect.value === 'money' ? 'Target amount' : 'Target hours';
@@ -331,20 +373,36 @@ function renderEditor(goal, ctx, month) {
   }
 
   async function save() {
-    const target = Number(targetInput.value);
-    if (!target || target <= 0) {
-      toast('Target must be a positive number', 'err');
+    // Validation happens HERE, never while typing.
+    const isMoney = typeSelect.value === 'money';
+    const target = validateNumber(targetInput.value, {
+      min: 0.01,
+      max: isMoney ? 100_000_000 : 24 * 31,
+      label: isMoney ? 'Target amount' : 'Target hours',
+    });
+    if (!target.ok) {
+      toast(target.error, 'err');
       targetInput.focus();
       return;
     }
+
+    const days = validateNumber(daysInput.value, {
+      min: 1, max: maxDays, integer: true, required: false, label: 'Days',
+    });
+    if (!days.ok) {
+      toast(days.error, 'err');
+      daysInput.focus();
+      return;
+    }
+
     try {
       await repo.saveGoal({
         id: goal?.id,
         month,
         type: typeSelect.value,
-        target,
+        target: target.value,
         programId: programSelect.value || null,
-        deadline: deadlineInput.value || null,
+        days: days.value,
       });
       await draft.clear();
       toast(isNew ? 'Goal created' : 'Goal updated');
@@ -359,7 +417,7 @@ function renderEditor(goal, ctx, month) {
   const field = (label, control) => el('div', { class: 'field' }, el('label', {}, label), control);
 
   return modal({
-    title: isNew ? `New goal · ${formatMonthLong(month)}` : `Edit goal · ${formatMonthLong(month)}`,
+    title: isNew ? `New goal \u00b7 ${formatMonthLong(month)}` : `Edit goal \u00b7 ${formatMonthLong(month)}`,
     onClose: close,
     body: el('div', { class: 'editor-form' },
       el('div', { class: 'field-row' },
@@ -367,16 +425,11 @@ function renderEditor(goal, ctx, month) {
         el('div', { class: 'field' }, targetLabel, targetInput)),
       el('div', { class: 'field-row' },
         field('Scope', programSelect),
-        field('Deadline (optional)', deadlineInput)),
-      el('div', { class: 'field' },
-        el('label', {}, 'Or finish within'),
-        el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
-          withinInput,
-          el('button', {
-            type: 'button', class: 'btn-sm', style: { flex: '0 0 auto' }, onClick: applyWithin,
-          }, 'Set')),
-        el('span', { class: 'dim', style: { fontSize: '11px', marginTop: '4px', display: 'block' } },
-          'Fills the deadline N days from today, capped at the end of the month.'))),
+        el('div', { class: 'field' },
+          el('label', {}, 'Complete within (days)'),
+          daysInput,
+          el('span', { class: 'dim', style: { fontSize: '11px', marginTop: '4px', display: 'block' } },
+            `Counted from the 1st of the month. Leave blank for the whole month (${maxDays} days).`)))),
     actions: [
       el('span', { style: { flex: '1' } }),
       el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),

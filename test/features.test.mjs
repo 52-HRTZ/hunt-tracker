@@ -316,16 +316,47 @@ test('time goal scoped to one target counts only that target', () => {
   assert.equal(p.remaining, 45);
 });
 
-test('financial goal counts only bounties PAID in the month', () => {
+test('bounty goal counts the amount entered on findings, paid or not', () => {
+  // 1200 (unpaid, this month) + 500 (paid) + 9999 (reported, this month).
+  // Last month's 700 is excluded.
   const p = analytics.goalProgress(goal({ type: 'money', target: 2000 }), goalSessions, goalFindings, now);
-  assert.equal(p.done, 1700, 'reported-but-unpaid and last month excluded');
+  assert.equal(p.done, 11699, 'every bounty recorded this month counts');
 });
 
-test('financial goal scoped to one target', () => {
-  const p = analytics.goalProgress(goal({ type: 'money', target: 1000, programId: 'pA' }), goalSessions, goalFindings, now);
-  assert.equal(p.done, 1200);
-  assert.equal(p.remaining, 0);
-  assert.ok(p.complete);
+test('bounty goal scoped to one target uses only that program', () => {
+  const p = analytics.goalProgress(goal({ type: 'money', target: 1000, programId: 'pB' }), goalSessions, goalFindings, now);
+  assert.equal(p.done, 500);
+  assert.equal(p.remaining, 500);
+  assert.ok(!p.complete);
+});
+
+test('a bounty is dated by its payment, falling back to discovery', () => {
+  const discovered = at(2026, 10, 2);
+  const paid = at(2026, 11, 20);
+  const unpaid = models.makeFinding({ bounty: 400, status: 'reported', createdAt: discovered });
+  assert.equal(analytics.bountyDateOf(unpaid), discovered, 'no payment yet -> discovery date');
+
+  const settled = models.makeFinding({ bounty: 400, status: 'paid', createdAt: discovered, paidAt: paid });
+  assert.equal(analytics.bountyDateOf(settled), paid, 'paid -> the date the money landed');
+
+  // So the same finding moves months once it is paid.
+  const octGoal = goal({ type: 'money', target: 1000 });
+  const novGoal = models.makeGoal({ month: '2026-11', type: 'money', target: 1000 });
+  assert.equal(analytics.goalProgress(octGoal, [], [settled], now).done, 0);
+  assert.equal(analytics.goalProgress(novGoal, [], [settled], now).done, 400);
+});
+
+test('editing or clearing a finding\'s bounty moves goal progress at once', () => {
+  const f = models.makeFinding({ bounty: 500, status: 'reported', createdAt: at(2026, 10, 3) });
+  const g = goal({ type: 'money', target: 1000 });
+  assert.equal(analytics.goalProgress(g, [], [f], now).done, 500);
+
+  const raised = { ...f, bounty: 900 };
+  assert.equal(analytics.goalProgress(g, [], [raised], now).done, 900);
+
+  const cleared = { ...f, bounty: 0 };
+  assert.equal(analytics.goalProgress(g, [], [cleared], now).done, 0, 'clearing it removes the progress');
+  assert.equal(analytics.goalProgress(g, [], [], now).done, 0, 'deleting the finding removes it too');
 });
 
 test('a met goal reports complete and clamps the bar at 100%', () => {
@@ -337,28 +368,31 @@ test('a met goal reports complete and clamps the bar at 100%', () => {
   assert.equal(p.pace, null, 'nothing left to pace');
 });
 
-test('days left and required pace follow the deadline', () => {
-  const withDeadline = analytics.goalProgress(
-    goal({ type: 'time', target: 100, deadline: '2026-10-15' }), goalSessions, goalFindings, now);
-  assert.equal(withDeadline.daysLeft, 6, 'Oct 10..15 inclusive');
-  assert.equal(Number(withDeadline.pace.toFixed(2)), Number((83 / 6).toFixed(2)));
+test('"within N days" is counted from the first of the month', () => {
+  // Today is 10 October. A 15-day window ends on the 15th.
+  const fifteen = analytics.goalProgress(
+    goal({ type: 'time', target: 100, days: 15 }), goalSessions, goalFindings, now);
+  assert.equal(fifteen.daysLeft, 6, 'Oct 10..15 inclusive');
+  assert.equal(Number(fifteen.pace.toFixed(2)), Number((83 / 6).toFixed(2)));
 
-  const noDeadline = analytics.goalProgress(goal({ type: 'time', target: 100 }), goalSessions, goalFindings, now);
-  assert.equal(noDeadline.daysLeft, 22, 'falls back to end of month');
+  const whole = analytics.goalProgress(goal({ type: 'time', target: 100 }), goalSessions, goalFindings, now);
+  assert.equal(whole.daysLeft, 22, 'no limit means the whole month');
 });
 
-test('a passed deadline leaves no days and no pace', () => {
+test('a window that has already elapsed leaves no days and no pace', () => {
   const p = analytics.goalProgress(
-    goal({ type: 'time', target: 100, deadline: '2026-10-05' }), goalSessions, goalFindings, now);
+    goal({ type: 'time', target: 100, days: 5 }), goalSessions, goalFindings, now);
   assert.equal(p.daysLeft, 0);
   assert.equal(p.pace, null);
   assert.ok(!p.complete);
 });
 
-test('a deadline outside its month is clamped to the month', () => {
-  const p = analytics.goalProgress(
-    goal({ type: 'time', target: 100, deadline: '2026-12-31' }), goalSessions, goalFindings, now);
-  assert.equal(p.daysLeft, 22, 'cannot run past the month it belongs to');
+test('a window longer than the month is clamped to the month', () => {
+  for (const days of [31, 60, 365]) {
+    const p = analytics.goalProgress(
+      goal({ type: 'time', target: 100, days }), goalSessions, goalFindings, now);
+    assert.equal(p.daysLeft, 22, `days=${days} must not run past the month`);
+  }
 });
 
 test('a zero target cannot divide by zero', () => {
@@ -444,8 +478,13 @@ test('the popup has no native datalist dropdown left', () => {
 });
 
 test('the popup builds the same themed combobox the app uses', () => {
-  assert.match(popupJs, /import \{ combobox \} from '\.\.\/app\/ui\.js'/,
+  // Formatting-agnostic: the popup must pull `combobox` from the app's ui.js
+  // rather than growing its own copy.
+  const importBlock = /import\s*\{([^}]*)\}\s*from\s*'\.\.\/app\/ui\.js'/.exec(popupJs);
+  assert.ok(importBlock, 'the popup must import from ../app/ui.js');
+  assert.match(importBlock[1], /\bcombobox\b/,
     'the popup must import the shared component, not reimplement one');
+  assert.ok(!/function combobox\b/.test(popupJs), 'the popup must not define its own combobox');
   assert.match(popupHtml, /id="fs-type-host"/, 'the combobox needs a host element');
   // The id is preserved so draft autosave and the save handler keep working.
   assert.match(popupJs, /combo\.input\.id = 'fs-type'/);
@@ -473,4 +512,198 @@ test('the combobox menu is positioned in the viewport so a popup cannot clip it'
   const menuRule = /\.combo-menu\s*\{[^}]*\}/.exec(uiCss)?.[0] ?? '';
   assert.match(menuRule, /position:\s*fixed/, 'an absolute menu is clipped by a scrolling sheet');
   assert.match(menuRule, /overflow-y:\s*auto/, 'a long menu must scroll internally');
+});
+
+/* ============================================================= NUMBERS === */
+
+const numbers = await import('../src/lib/numbers.js');
+
+test('typed numbers are parsed in any common form', () => {
+  assert.equal(numbers.parseNumber('12.5'), 12.5);
+  assert.equal(numbers.parseNumber('12,5'), 12.5, 'comma decimals must work');
+  assert.equal(numbers.parseNumber('1,234.50'), 1234.5);
+  assert.equal(numbers.parseNumber('1 234,5'), 1234.5);
+  assert.equal(numbers.parseNumber('1,234'), 1234, 'grouped thousands');
+  assert.equal(numbers.parseNumber('$150.50'), 150.5, 'pasted currency');
+  assert.equal(numbers.parseNumber('250'), 250);
+});
+
+test('blank and junk parse to null rather than throwing', () => {
+  for (const v of ['', '   ', 'abc', null, undefined]) {
+    assert.equal(numbers.parseNumber(v), null, `${JSON.stringify(v)} should be null`);
+  }
+});
+
+test('validation happens on save, with useful messages', () => {
+  assert.deepEqual(numbers.validateNumber('12.5', { min: 1, label: 'Hours' }),
+    { ok: true, value: 12.5, error: null });
+
+  const tooSmall = numbers.validateNumber('0', { min: 1, label: 'Hours' });
+  assert.ok(!tooSmall.ok);
+  assert.match(tooSmall.error, /at least 1/);
+
+  const notWhole = numbers.validateNumber('3.5', { integer: true, label: 'Days' });
+  assert.ok(!notWhole.ok);
+  assert.match(notWhole.error, /whole number/);
+
+  const tooBig = numbers.validateNumber('999', { max: 31, label: 'Days' });
+  assert.ok(!tooBig.ok);
+  assert.match(tooBig.error, /more than 31/);
+
+  // An optional field may be left empty.
+  assert.deepEqual(numbers.validateNumber('', { required: false, label: 'Days' }),
+    { ok: true, value: null, error: null });
+});
+
+test('stored numbers render back into a field without noise', () => {
+  assert.equal(numbers.formatNumberValue(12), '12');
+  assert.equal(numbers.formatNumberValue(12.5), '12.5');
+  assert.equal(numbers.formatNumberValue(null), '');
+  assert.equal(numbers.formatNumberValue(''), '');
+});
+
+test('no numeric field uses a stepper input', () => {
+  const sources = ['../src/app/views/goals.js', '../src/app/views/findings.js']
+    .map((f) => readFileSync(new URL(f, import.meta.url), 'utf8'));
+  for (const src of sources) {
+    assert.ok(!/type:\s*'number'/.test(src), 'a type="number" spinner is still in use');
+  }
+  assert.ok(!/type="number"/.test(popupHtml), 'the popup still has a number input');
+});
+
+/* ============================================================ GOAL TYPES == */
+
+test('the money goal type is labelled "Bounty", not "Financial"', () => {
+  assert.equal(models.GOAL_TYPE_BY_ID.money.label, 'Bounty');
+  assert.equal(models.GOAL_TYPE_BY_ID.time.label, 'Time');
+  const goalsSrc = readFileSync(new URL('../src/app/views/goals.js', import.meta.url), 'utf8');
+  assert.ok(!/Financial/.test(goalsSrc), '"Financial" still appears in the Goals view');
+});
+
+test('the goal id stays "money" so stored goals need no rewriting', () => {
+  assert.equal(models.makeGoal({ type: 'money', target: 1 }).type, 'money');
+});
+
+/* =========================================================== DAYS FIELD === */
+
+test('a goal stores whole days, not a date', () => {
+  const g = models.makeGoal({ month: '2026-10', type: 'time', target: 10, days: '14' });
+  assert.equal(g.days, 14);
+  assert.ok(!('deadline' in g), 'the date field is gone');
+  assert.equal(models.makeGoal({ month: '2026-10', target: 1 }).days, null, 'blank = whole month');
+  assert.equal(models.makeGoal({ month: '2026-10', target: 1, days: 7.6 }).days, 8, 'rounded to whole days');
+});
+
+test('the deadline-to-days migration maps a date onto its day of month', () => {
+  // The migration takes the day component: 2026-10-15 -> 15 days from the 1st.
+  const dbSrc = readFileSync(new URL('../src/lib/db.js', import.meta.url), 'utf8');
+  assert.match(dbSrc, /if \(from < 4\)/, 'a v4 migration must exist');
+  assert.match(dbSrc, /goal\.days = /, 'it must set days');
+  assert.match(dbSrc, /delete goal\.deadline/, 'it must drop the old field');
+
+  // And the resulting goal behaves like the date it replaced.
+  const converted = models.makeGoal({ month: '2026-10', type: 'time', target: 100, days: 15 });
+  const p = analytics.goalProgress(converted, [], [], at(2026, 10, 10, 12));
+  assert.equal(p.daysLeft, 6, 'Oct 10..15, exactly as the old 2026-10-15 deadline gave');
+});
+
+/* =========================================================== TWO CHARTS === */
+
+test('the bounty series is separate from the time series', () => {
+  const programs = [{ id: 'pA', name: 'Acme' }, { id: 'pB', name: 'Globex' }];
+  const sessions = [
+    models.makeSession({ programId: 'pA', startTime: at(2026, 10, 1), endTime: at(2026, 10, 1) + 5 * 3600000 }),
+  ];
+  const findings = [
+    models.makeFinding({ programId: 'pA', bounty: 900, status: 'reported', createdAt: at(2026, 10, 2) }),
+    models.makeFinding({ programId: 'pB', bounty: 300, status: 'paid', createdAt: at(2026, 10, 3), paidAt: at(2026, 10, 3) }),
+  ];
+  const goals = [
+    models.makeGoal({ month: '2026-10', type: 'time', target: 20, programId: 'pA' }),
+    models.makeGoal({ month: '2026-10', type: 'money', target: 1000, programId: 'pA' }),
+  ];
+
+  const timeRows = analytics.monthTimeByProgram('2026-10', sessions, programs, goals);
+  const acmeTime = timeRows.find((r) => r.label === 'Acme');
+  assert.equal(acmeTime.hours, 5);
+  assert.equal(acmeTime.goal, 20, 'the time chart sees only the time goal');
+
+  const bountyRows = analytics.monthBountyByProgram('2026-10', findings, programs, goals);
+  const acmeBounty = bountyRows.find((r) => r.label === 'Acme');
+  assert.equal(acmeBounty.amount, 900);
+  assert.equal(acmeBounty.goal, 1000, 'the bounty chart sees only the bounty goal');
+
+  // Neither series carries the other's numbers.
+  assert.ok(!('amount' in acmeTime), 'the time row must not carry an amount');
+  assert.ok(!('hours' in acmeBounty), 'the bounty row must not carry hours');
+});
+
+test('an unscoped bounty goal gets an "All hunting" row', () => {
+  const findings = [
+    models.makeFinding({ programId: 'pA', bounty: 400, status: 'new', createdAt: at(2026, 10, 2) }),
+    models.makeFinding({ programId: 'pB', bounty: 600, status: 'new', createdAt: at(2026, 10, 4) }),
+  ];
+  const rows = analytics.monthBountyByProgram('2026-10', findings, [],
+    [models.makeGoal({ month: '2026-10', type: 'money', target: 2000 })]);
+  const all = rows.find((r) => r.id === '__all__');
+  assert.ok(all, 'an overall row must exist');
+  assert.equal(all.amount, 1000, 'it totals every program');
+  assert.equal(all.goal, 2000);
+});
+
+/* ============================================== PRIVACY: PROGRAM NAMES === */
+
+test('privacy mode replaces program names with stable aliases', () => {
+  const programs = [
+    { id: 'p2', name: 'Globex', createdAt: 200 },
+    { id: 'p1', name: 'Acme Corp', createdAt: 100 },
+    { id: 'p3', name: 'Initech', createdAt: 300 },
+  ];
+  ui.setProgramAliases(programs);
+
+  ui.setPrivacy(false);
+  assert.equal(ui.programLabel('p1', 'Acme Corp'), 'Acme Corp');
+
+  ui.setPrivacy(true);
+  // Numbered by creation order, so the mapping never shuffles.
+  assert.equal(ui.programLabel('p1', 'Acme Corp'), 'Program 1');
+  assert.equal(ui.programLabel('p2', 'Globex'), 'Program 2');
+  assert.equal(ui.programLabel('p3', 'Initech'), 'Program 3');
+
+  // The SAME program gets the SAME alias on every screen.
+  assert.equal(ui.programLabel('p2', 'Globex'), ui.aliasFor('p2'));
+  assert.equal(ui.programLabel('p2', 'anything else'), 'Program 2');
+
+  ui.setPrivacy(false);
+  assert.equal(ui.programLabel('p2', 'Globex'), 'Globex', 'turning it off restores the names');
+});
+
+test('aliases survive a re-render and do not depend on list order', () => {
+  const programs = [
+    { id: 'p1', name: 'Acme', createdAt: 100 },
+    { id: 'p2', name: 'Globex', createdAt: 200 },
+  ];
+  ui.setProgramAliases(programs);
+  ui.setPrivacy(true);
+  const first = ui.programLabel('p2', 'Globex');
+  ui.setProgramAliases([...programs].reverse());
+  assert.equal(ui.programLabel('p2', 'Globex'), first, 'a reordered list must not renumber');
+  ui.setPrivacy(false);
+});
+
+test('"no program" stays readable, and an unknown id is still masked', () => {
+  ui.setProgramAliases([{ id: 'p1', name: 'Acme', createdAt: 1 }]);
+  ui.setPrivacy(true);
+  assert.equal(ui.programLabel(null, null), 'No program');
+  assert.equal(ui.programLabel(null, null, { noneLabel: 'All hunting' }), 'All hunting');
+  assert.equal(ui.programLabel('gone', 'Deleted program'), 'Program ?', 'an unknown id leaks nothing');
+  ui.setPrivacy(false);
+});
+
+test('privacy masks program URLs and scope text', () => {
+  ui.setPrivacy(false);
+  assert.equal(ui.maskDetail('hackerone.com/acme'), 'hackerone.com/acme');
+  ui.setPrivacy(true);
+  assert.equal(ui.maskDetail('hackerone.com/acme'), ui.MASK);
+  ui.setPrivacy(false);
 });
