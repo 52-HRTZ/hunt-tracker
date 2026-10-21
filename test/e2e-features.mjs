@@ -203,15 +203,21 @@ await check('the new-finding form opens ABOVE the list', async () => {
   assert(box.y < 700, `editor should be reachable without scrolling (y=${box.y})`);
 });
 
-await check('findings are numbered #1 at the top, in discovery-date order', async () => {
-  await page.evaluate(async () => {
+await check('newest is at the top, and numbers are the creation order', async () => {
+  const seeded = await page.evaluate(async () => {
     const repo = await import('./../lib/repo.js');
     const day = 86400000;
     const now = Date.now();
-    await repo.createFinding({ title: 'Oldest find', type: 'XSS', status: 'new', createdAt: now - 20 * day });
-    await repo.createFinding({ title: 'Newest find', type: 'IDOR', status: 'new', createdAt: now - 1 * day });
-    await repo.createFinding({ title: 'Middle find', type: 'SSRF', status: 'new', createdAt: now - 10 * day });
+    // Created oldest-first, so creation order != discovery order on screen.
+    const a = await repo.createFinding({ title: 'Oldest find', type: 'XSS', status: 'new', createdAt: now - 20 * day });
+    const b = await repo.createFinding({ title: 'Newest find', type: 'IDOR', status: 'new', createdAt: now - 1 * day });
+    const c = await repo.createFinding({ title: 'Middle find', type: 'SSRF', status: 'new', createdAt: now - 10 * day });
+    return { oldest: a.ref, newest: b.ref, middle: c.ref };
   });
+  // Refs are handed out in creation order and never reused.
+  assert(seeded.newest === seeded.oldest + 1 && seeded.middle === seeded.oldest + 2,
+    `refs must increment on creation: ${JSON.stringify(seeded)}`);
+
   await page.goto(appUrl('#findings'));
   await page.reload();
   await page.waitForSelector('.table tbody tr');
@@ -219,20 +225,43 @@ await check('findings are numbered #1 at the top, in discovery-date order', asyn
     no: r.querySelector('td')?.textContent.trim(),
     title: r.querySelector('.link-btn')?.textContent.trim(),
   })));
-  assert(rows[0].no === '#1', `top row must be #1, got ${rows[0].no}`);
-  const nums = rows.map((r) => Number(r.no.replace('#', '')));
-  assert(nums.every((n, i) => n === i + 1), `numbers must run 1..n, got ${nums.join(',')}`);
-  // Assert the relative order of the three seeded here; other findings from
-  // earlier tests legitimately sit among them by their own discovery dates.
   const titles = rows.map((r) => r.title);
   assert(titles.indexOf('Newest find') < titles.indexOf('Middle find')
     && titles.indexOf('Middle find') < titles.indexOf('Oldest find'),
-  `discovery order wrong: ${titles.join(' | ')}`);
+  `newest must be at the top: ${titles.join(' | ')}`);
+
+  const numOf = (t) => rows.find((r) => r.title === t).no;
+  assert(numOf('Oldest find') === `#${seeded.oldest}`, `oldest should keep #${seeded.oldest}, got ${numOf('Oldest find')}`);
+  assert(numOf('Newest find') === `#${seeded.newest}`, `newest should keep #${seeded.newest}, got ${numOf('Newest find')}`);
+  assert(numOf('Middle find') === `#${seeded.middle}`, `middle should keep #${seeded.middle}, got ${numOf('Middle find')}`);
+  // The number is NOT the row position: the top row is not #1 here.
+  assert(numOf('Newest find') !== '#1', 'number must not be the row position');
 });
 
-await check('numbering stays gapless after deleting a finding', async () => {
+await check('numbers stay put when a finding is added', async () => {
+  const before = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    await repo.createFinding({ title: 'Added after', type: 'CSRF', status: 'new' });
+  });
   await page.reload();
   await page.waitForSelector('.table tbody tr');
+  const after = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+
+  for (const [title, no] of Object.entries(before)) {
+    assert(after[title] === no, `${title} changed from ${no} to ${after[title]}`);
+  }
+  assert(Object.keys(after).length === Object.keys(before).length + 1, 'the new finding should be listed');
+});
+
+await check('numbers stay put when a finding is deleted', async () => {
+  const before = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const removedNo = before['Middle find'];
+
   await page.click('.link-btn:text("Middle find")');
   await page.waitForSelector('.editor-form');
   page.once('dialog', (d) => d.accept());
@@ -241,9 +270,16 @@ await check('numbering stays gapless after deleting a finding', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
   await page.waitForSelector('.table tbody tr');
-  const nums = await page.$$eval('.table tbody tr',
-    (ns) => ns.map((r) => Number(r.querySelector('td').textContent.trim().replace('#', ''))));
-  assert(nums.every((n, i) => n === i + 1), `renumbered wrong: ${nums.join(',')}`);
+
+  const after = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  assert(!('Middle find' in after), 'the finding should be gone');
+  for (const [title, no] of Object.entries(before)) {
+    if (title === 'Middle find') continue;
+    assert(after[title] === no, `${title} was renumbered: ${no} -> ${after[title]}`);
+  }
+  // The deleted number is retired, not handed to someone else.
+  assert(!Object.values(after).includes(removedNo), `${removedNo} was reused after deletion`);
 });
 
 /* ============================================================ COMBOBOX === */

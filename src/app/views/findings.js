@@ -34,19 +34,17 @@ export function renderFindings(root, ctx) {
   const currency = settings.defaultCurrency;
   const programName = (id) => (id ? (programs.find((p) => p.id === id)?.name ?? 'Deleted program') : '—');
 
-  // One canonical order for the whole view: newest discovery first, ties broken
-  // by creation sequence so the order never wobbles between renders. Numbering
-  // is positional over THIS list, so #1 is always the top row and the sequence
-  // stays gapless after any add, edit or delete.
+  // Newest discovery first, ties broken by creation sequence so the order never
+  // wobbles between renders. The NUMBER is separate from the position: each
+  // finding keeps the ref it was given at creation, for life.
   const ordered = orderFindings(findings);
-  const displayNo = new Map(ordered.map((f, i) => [f.id, i + 1]));
 
   /* ---------------------------------------------------------- filtering -- */
   const search = ui.search.trim().toLowerCase();
   const visible = ordered.filter((f) => {
     if (ui.statusFilter !== 'all' && f.status !== ui.statusFilter) return false;
     if (ui.programFilter !== 'all' && (f.programId ?? '') !== ui.programFilter) return false;
-    if (search && !`${displayNo.get(f.id)} ${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
+    if (search && !`${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
     return true;
   });
 
@@ -82,7 +80,7 @@ export function renderFindings(root, ctx) {
     const st = STATUS_BY_ID[f.status];
     const sv = SEVERITY_BY_ID[f.severity];
     return [
-      el('span', { class: 'mono dim' }, `#${displayNo.get(f.id)}`),
+      el('span', { class: 'mono dim' }, `#${f.ref}`),
       el('button', {
         class: 'link-btn truncate',
         title: f.title,
@@ -116,16 +114,16 @@ export function renderFindings(root, ctx) {
   root.append(
     el('div', { class: 'view-head' },
       el('div', {}, el('h2', {}, 'Findings'),
-        el('div', { class: 'dim' }, 'Newest first · numbered from the top')),
+        el('div', { class: 'dim' }, 'Newest first · numbers are permanent')),
       filters),
   );
 
   // The editor goes ABOVE the list: adding a finding must never mean scrolling
   // past everything already found.
-  if (ui.creating) root.append(renderEditor(null, ctx, displayNo));
+  if (ui.creating) root.append(renderEditor(null, ctx));
   else if (ui.editingId) {
     const finding = findings.find((f) => f.id === ui.editingId);
-    if (finding) root.append(renderEditor(finding, ctx, displayNo));
+    if (finding) root.append(renderEditor(finding, ctx));
     else ui.editingId = null;
   }
 
@@ -141,14 +139,21 @@ export function orderFindings(findings) {
   return [...findings].sort((a, b) => (b.createdAt - a.createdAt) || (b.ref - a.ref));
 }
 
-/** id -> display number (#1 at the top), over the canonical order. */
+/**
+ * id -> the permanent number shown for each finding.
+ *
+ * This is `ref`, allocated once at creation and never reused, so a finding's
+ * number survives other findings being added, edited or deleted. It is
+ * deliberately NOT the row position: the list is ordered newest-first, so
+ * positions move while numbers do not.
+ */
 export function numberFindings(findings) {
-  return new Map(orderFindings(findings).map((f, i) => [f.id, i + 1]));
+  return new Map(findings.map((f) => [f.id, f.ref]));
 }
 
 /* -------------------------------------------------------------- editor -- */
 
-function renderEditor(finding, ctx, displayNo = new Map()) {
+function renderEditor(finding, ctx) {
   const { programs, settings, history, reload } = ctx;
   const isNew = !finding;
   const values = finding ?? {
@@ -237,7 +242,7 @@ function renderEditor(finding, ctx, displayNo = new Map()) {
     try {
       if (isNew) {
         const created = await repo.createFinding(patch);
-        toast('Finding created');
+        toast(`Finding #${created.ref} created`);
         ui.creating = false;
         ui.editingId = created.id;
       } else {
@@ -254,7 +259,7 @@ function renderEditor(finding, ctx, displayNo = new Map()) {
   }
 
   async function remove() {
-    if (!confirm(`Delete "${finding.title}" and its history? This cannot be undone.`)) return;
+    if (!confirm(`Delete finding #${finding.ref} "${finding.title}" and its history? This cannot be undone.`)) return;
     try {
       await repo.deleteFinding(finding.id);
       await draft.clear();
@@ -275,7 +280,7 @@ function renderEditor(finding, ctx, displayNo = new Map()) {
         onClick: async () => {
           try {
             await repo.updateFinding(finding.id, { status: s.id });
-            toast(`Moved to ${s.label}`);
+            toast(`#${finding.ref} → ${s.label}`);
             await reload();
           } catch (err) {
             reportError(err, 'changing status');
@@ -309,7 +314,7 @@ function renderEditor(finding, ctx, displayNo = new Map()) {
       el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create finding' : 'Save changes')));
 
   const panels = [sectionCard(
-    isNew ? 'New finding' : `Finding #${displayNo.get(finding.id) ?? finding.ref}`,
+    isNew ? 'New finding' : `Finding #${finding.ref}`,
     el('div', {}, quickStatus, form),
   )];
 

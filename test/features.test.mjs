@@ -134,6 +134,11 @@ test('debounce can be cancelled and flushed', async () => {
 
 /* ================================================ FINDING ORDER/NUMBER === */
 
+/**
+ * Creation order is f_old (#1), f_new (#2), f_mid (#3) — deliberately NOT the
+ * same as discovery-date order, so the tests can tell permanent numbering
+ * apart from row position.
+ */
 function findingFixture() {
   return [
     models.makeFinding({ id: 'f_old', ref: 1, title: 'Oldest', createdAt: at(2026, 9, 1) }),
@@ -147,26 +152,55 @@ test('findings sort newest discovery first', () => {
   assert.deepEqual(order, ['f_new', 'f_mid', 'f_old']);
 });
 
-test('numbering starts at #1 on the top row and counts down', () => {
+test('a finding keeps the number it was given at creation', () => {
   const nums = numberFindings(findingFixture());
-  assert.equal(nums.get('f_new'), 1);
-  assert.equal(nums.get('f_mid'), 2);
-  assert.equal(nums.get('f_old'), 3);
+  // Created first -> #1, regardless of where it now sits in the list.
+  assert.equal(nums.get('f_old'), 1);
+  assert.equal(nums.get('f_new'), 2);
+  assert.equal(nums.get('f_mid'), 3);
 });
 
-test('numbering stays gapless after a delete', () => {
-  const rows = findingFixture().filter((f) => f.id !== 'f_mid');
-  const nums = numberFindings(rows);
-  assert.deepEqual([...nums.values()].sort((a, b) => a - b), [1, 2]);
-  assert.equal(nums.get('f_new'), 1);
-  assert.equal(nums.get('f_old'), 2);
+test('the first finding ever created is #1', () => {
+  const first = models.makeFinding({ id: 'first', ref: 1, createdAt: at(2026, 1, 1) });
+  assert.equal(numberFindings([first]).get('first'), 1);
 });
 
-test('a back-dated finding lands in date order, not at the end', () => {
+test('numbers do not change when another finding is added', () => {
+  const before = numberFindings(findingFixture());
+  const withNew = [...findingFixture(),
+    models.makeFinding({ id: 'f_extra', ref: 4, title: 'Added later', createdAt: at(2026, 10, 25) })];
+  const after = numberFindings(withNew);
+  for (const id of ['f_old', 'f_new', 'f_mid']) {
+    assert.equal(after.get(id), before.get(id), `${id} must keep its number`);
+  }
+  assert.equal(after.get('f_extra'), 4);
+});
+
+test('numbers do not change when an earlier finding is deleted', () => {
+  const before = numberFindings(findingFixture());
+  const remaining = findingFixture().filter((f) => f.id !== 'f_old');
+  const after = numberFindings(remaining);
+  assert.equal(after.get('f_new'), before.get('f_new'), 'survivors keep their numbers');
+  assert.equal(after.get('f_mid'), before.get('f_mid'));
+  // The gap left by #1 is expected: numbers are permanent, not re-packed.
+  assert.ok(![...after.values()].includes(1));
+});
+
+test('a back-dated finding keeps its creation number but sorts by date', () => {
   const rows = [...findingFixture(),
     models.makeFinding({ id: 'f_back', ref: 4, title: 'Back-dated', createdAt: at(2026, 10, 10) })];
+  // It was created fourth, so it is #4...
+  assert.equal(numberFindings(rows).get('f_back'), 4);
+  // ...but it sits second by discovery date.
   assert.deepEqual(orderFindings(rows).map((f) => f.id), ['f_new', 'f_back', 'f_mid', 'f_old']);
-  assert.equal(numberFindings(rows).get('f_back'), 2);
+});
+
+test('newest stays at the top of the list', () => {
+  const rows = findingFixture();
+  assert.equal(orderFindings(rows)[0].id, 'f_new');
+  const withNewer = [...rows,
+    models.makeFinding({ id: 'f_today', ref: 9, createdAt: at(2026, 12, 1) })];
+  assert.equal(orderFindings(withNewer)[0].id, 'f_today');
 });
 
 test('same-day findings keep a deterministic order across renders', () => {
