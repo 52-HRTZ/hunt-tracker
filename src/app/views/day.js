@@ -89,14 +89,22 @@ export function renderDay(root, ctx) {
         el('div', { class: 'session-dur mono' }, f.type || '—'))))
     : el('div', { class: 'empty' }, 'No findings created on this day');
 
-  root.append(
-    el('div', { class: 'view-head' },
-      el('div', {}, el('h2', {}, formatDayLong(key)),
-        el('div', { class: 'dim' }, `${report.sessions} session${report.sessions === 1 ? '' : 's'} · ${formatDuration(report.focusedMs)} focused`)),
-      nav),
-    stats,
-    el('div', { class: 'grid-2' },
-      sectionCard('Sessions', sessionList),
-      el('div', { class: 'stack' }, activityPanel, sectionCard('Findings Created', findingList))),
-  );
+  const sessionsCard = el('section', { class: 'panel panel-fill' },
+    el('div', { class: 'panel-head' }, el('h3', {}, 'Sessions')),
+    el('div', { class: 'scroll-pane' }, sessionList));
+
+  const sideCard = el('section', { class: 'panel panel-fill' },
+    el('div', { class: 'panel-head' }, el('h3', {}, 'Findings Created')),
+    el('div', { class: 'scroll-pane' }, findingList));
+
+  root.append(el('div', { class: 'fixed-view' },
+    el('div', { class: 'fixed-head' },
+      el('div', { class: 'view-head' },
+        el('div', {}, el('h2', {}, formatDayLong(key)),
+          el('div', { class: 'dim' }, `${report.sessions} session${report.sessions === 1 ? '' : 's'} · ${formatDuration(report.focusedMs)} focused`)),
+        nav),
+      el('div', { style: { marginTop: '14px' } }, stats)),
+    el('div', { class: 'fixed-body day-body' },
+      sessionsCard,
+      el('div', { class: 'stack day-side' }, activityPanel, sideCard))));
 }

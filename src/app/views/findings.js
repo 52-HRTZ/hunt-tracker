@@ -6,7 +6,7 @@
  * FindingHistory, which is what makes the lifecycle metrics possible later.
  */
 
-import { el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration, combobox } from '../ui.js';
+import { el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration, combobox, modal } from '../ui.js';
 import {
   FINDING_STATUSES, SEVERITIES, VULN_TYPES, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
@@ -107,27 +107,32 @@ export function renderFindings(root, ctx) {
   const totals = (() => {
     const paid = visible.filter((f) => f.status === 'paid');
     const sum = paid.reduce((acc, f) => acc + Math.round((f.bounty || 0) * 100), 0) / 100;
-    return el('div', { class: 'dim', style: { marginTop: '10px', fontSize: '12px' } },
-      `${visible.length} of ${findings.length} findings shown · ${paid.length} paid · ${money(sum, currency)} total`);
+    return el('div', { class: 'dim', style: { fontSize: '11.5px', textTransform: 'none', letterSpacing: '0' } },
+      `${visible.length} of ${findings.length} shown · ${paid.length} paid · ${money(sum, currency)}`);
   })();
 
-  root.append(
-    el('div', { class: 'view-head' },
+  // The page never scrolls: the head is pinned and the list owns the only
+  // scrollbar, so "+ New finding" is always one click away.
+  const listCard = el('section', { class: 'panel panel-fill' },
+    el('div', { class: 'panel-head' },
+      el('h3', {}, 'All Findings'),
+      el('div', { class: 'panel-actions' }, totals)),
+    el('div', { class: 'scroll-pane' }, list));
+
+  root.append(el('div', { class: 'fixed-view' },
+    el('div', { class: 'fixed-head view-head' },
       el('div', {}, el('h2', {}, 'Findings'),
         el('div', { class: 'dim' }, 'Newest first · numbers are permanent')),
       filters),
-  );
+    el('div', { class: 'fixed-body' }, listCard)));
 
-  // The editor goes ABOVE the list: adding a finding must never mean scrolling
-  // past everything already found.
+  // The editor is a dialog, so opening it never pushes the list down.
   if (ui.creating) root.append(renderEditor(null, ctx));
   else if (ui.editingId) {
     const finding = findings.find((f) => f.id === ui.editingId);
     if (finding) root.append(renderEditor(finding, ctx));
     else ui.editingId = null;
   }
-
-  root.append(sectionCard('All Findings', el('div', {}, list, totals)));
 }
 
 /**
@@ -305,25 +310,27 @@ function renderEditor(finding, ctx) {
       discoveryDateInput,
       el('span', { class: 'dim', style: { fontSize: '11px', marginTop: '4px', display: 'block' } },
         'Leave blank to use today. Set this if you found it on a different day.'))) : null,
-    field('Notes', notesInput),
-    el('div', { class: 'editor-actions' },
+    field('Notes', notesInput));
+
+  const body = el('div', { class: 'editor-wrap' },
+    quickStatus,
+    form,
+    finding ? sectionCard('History', renderHistory(finding, history, programs)) : null,
+    finding ? sectionCard('Timings', renderTimings(finding)) : null);
+
+  return modal({
+    title: isNew ? 'New finding' : `Finding #${finding.ref}`,
+    wide: Boolean(finding),
+    body,
+    onClose: close,
+    actions: [
       finding ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
       el('span', { style: { flex: '1' } }),
       el('button', { class: 'btn-sm', onClick: discard, title: 'Clear the saved draft for this form' }, 'Discard draft'),
       el('button', { class: 'btn-sm', onClick: close }, 'Close'),
-      el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create finding' : 'Save changes')));
-
-  const panels = [sectionCard(
-    isNew ? 'New finding' : `Finding #${finding.ref}`,
-    el('div', {}, quickStatus, form),
-  )];
-
-  if (finding) {
-    panels.push(sectionCard('History', renderHistory(finding, history, programs)));
-    panels.push(sectionCard('Timings', renderTimings(finding)));
-  }
-
-  return el('div', { class: finding ? 'grid-2 editor-wrap' : 'editor-wrap' }, panels);
+      el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create finding' : 'Save changes'),
+    ].filter(Boolean),
+  });
 }
 
 /* ------------------------------------------------------------- history -- */
@@ -382,4 +389,14 @@ export function vulnTypeOptions(settings) {
     out.push(t);
   }
   return out;
+}
+
+/**
+ * Leaving the view closes its dialog. A dialog that reappeared when you came
+ * back would sit on top of the list unexpectedly — and nothing is lost, since
+ * the draft is already saved.
+ */
+export function closeEditor() {
+  ui.creating = false;
+  ui.editingId = null;
 }

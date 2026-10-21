@@ -6,7 +6,7 @@
  * their label and analytics stay honest.
  */
 
-import { el, sectionCard, table, money, num, toast, reportError } from '../ui.js';
+import { el, table, money, num, toast, reportError, modal } from '../ui.js';
 import { PLATFORMS } from '../../lib/models.js';
 import { formatDuration, dateKey } from '../../lib/time.js';
 import { byProgram } from '../../lib/analytics.js';
@@ -49,16 +49,19 @@ export function renderPrograms(root, ctx) {
     { emptyText: 'No programs yet — add your first target' },
   );
 
-  root.append(
-    el('div', { class: 'view-head' },
+  const listCard = el('section', { class: 'panel panel-fill' },
+    el('div', { class: 'panel-head' }, el('h3', {}, 'All Programs')),
+    el('div', { class: 'scroll-pane' }, list));
+
+  root.append(el('div', { class: 'fixed-view' },
+    el('div', { class: 'fixed-head view-head' },
       el('div', {}, el('h2', {}, 'Programs'),
         el('div', { class: 'dim' }, 'Persistent targets — created once, selected forever')),
       el('button', {
         class: 'btn-primary btn-sm',
         onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
       }, '+ New program')),
-    sectionCard('All Programs', list),
-  );
+    el('div', { class: 'fixed-body' }, listCard)));
 
   if (ui.creating) root.append(renderEditor(null, ctx));
   else if (ui.editingId) {
@@ -154,19 +157,32 @@ function renderEditor(program, ctx) {
 
   const field = (label, control) => el('div', { class: 'field' }, el('label', {}, label), control);
 
-  return el('div', { class: 'editor-wrap' },
-    sectionCard(isNew ? 'New program' : `Edit ${program.name}`,
-      el('div', { class: 'editor-form' },
-        field('Name', nameInput),
-        el('div', { class: 'field-row' },
-          field('Platform', platformSelect),
-          field('State', activeSelect)),
-        field('URL', urlInput),
-        field('Notes', notesInput),
-        el('div', { class: 'editor-actions' },
-          program ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
-          el('span', { style: { flex: '1' } }),
-          el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),
-          el('button', { class: 'btn-sm', onClick: close }, 'Cancel'),
-          el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create program' : 'Save')))));
+  return modal({
+    title: isNew ? 'New program' : `Edit ${program.name}`,
+    onClose: close,
+    body: el('div', { class: 'editor-form' },
+      field('Name', nameInput),
+      el('div', { class: 'field-row' },
+        field('Platform', platformSelect),
+        field('State', activeSelect)),
+      field('URL', urlInput),
+      field('Notes', notesInput)),
+    actions: [
+      program ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
+      el('span', { style: { flex: '1' } }),
+      el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),
+      el('button', { class: 'btn-sm', onClick: close }, 'Cancel'),
+      el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create program' : 'Save'),
+    ].filter(Boolean),
+  });
+}
+
+/**
+ * Leaving the view closes its dialog. A dialog that reappeared when you came
+ * back would sit on top of the list unexpectedly — and nothing is lost, since
+ * the draft is already saved.
+ */
+export function closeEditor() {
+  ui.creating = false;
+  ui.editingId = null;
 }

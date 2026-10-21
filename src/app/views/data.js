@@ -275,12 +275,13 @@ export function renderData(root, ctx) {
           el('div', { class: 'dim', style: { fontSize: '11.5px' } }, 'Irreversible. Export a backup first.')),
         el('button', { class: 'btn-danger btn-sm', onClick: erase }, 'Erase everything'))));
 
-  root.append(
-    el('div', { class: 'view-head' },
+  root.append(el('div', { class: 'fixed-view' },
+    el('div', { class: 'fixed-head view-head' },
       el('div', {}, el('h2', {}, 'Data'),
         el('div', { class: 'dim' }, 'Backups, categories and preferences — all local'))),
-    el('div', { class: 'grid-2' }, exportPanel, activitiesPanel),
-    draftsPanel,
-    settingsPanel,
-  );
+    el('div', { class: 'fixed-body' },
+      el('div', { class: 'scroll-pane data-pane' },
+        el('div', { class: 'grid-2' }, exportPanel, activitiesPanel),
+        draftsPanel,
+        settingsPanel))));
 }

@@ -352,3 +352,61 @@ export function combobox({
 
   return { wrap, input };
 }
+
+/* --------------------------------------------------------------- modal -- */
+
+// Only one modal is ever open, so one key handler is enough — and replacing it
+// on each open means a re-render cannot leave listeners behind.
+let modalEscHandler = null;
+
+/**
+ * A centred dialog that scrolls internally.
+ *
+ * Forms live here instead of inline in the page so that opening one never
+ * pushes the list down or makes the page itself scroll.
+ */
+export function modal({ title, body, actions = [], onClose = null, wide = false }) {
+  const close = () => {
+    if (modalEscHandler) {
+      document.removeEventListener('keydown', modalEscHandler);
+      modalEscHandler = null;
+    }
+    onClose?.();
+  };
+
+  const dialog = el('div', {
+    class: `modal${wide ? ' modal-wide' : ''}`,
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-label': title,
+    // Clicks inside must not reach the backdrop's dismiss handler.
+    onClick: (e) => e.stopPropagation(),
+  },
+    el('div', { class: 'modal-head' },
+      el('h3', {}, title),
+      el('button', { class: 'btn-ghost btn-sm', title: 'Close', onClick: close }, '✕')),
+    el('div', { class: 'modal-body' }, body),
+    actions.length ? el('div', { class: 'modal-foot' }, actions) : null);
+
+  const backdrop = el('div', { class: 'modal-backdrop', onClick: close }, dialog);
+
+  if (modalEscHandler) document.removeEventListener('keydown', modalEscHandler);
+  modalEscHandler = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', modalEscHandler);
+
+  // Focus the first real control so the dialog is usable from the keyboard.
+  queueMicrotask(() => {
+    const first = dialog.querySelector('input, select, textarea');
+    first?.focus();
+  });
+
+  return backdrop;
+}
+
+/** Drop any key handler left over from a modal that was torn down by a render. */
+export function releaseModalKeys() {
+  if (modalEscHandler) {
+    document.removeEventListener('keydown', modalEscHandler);
+    modalEscHandler = null;
+  }
+}

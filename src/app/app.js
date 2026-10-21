@@ -7,7 +7,7 @@
  * instant and every metric consistent with every other metric on screen.
  */
 
-import { el, clear, $, $$, toast, reportError, errorPanel, setPrivacy, isPrivate } from './ui.js';
+import { el, clear, $, $$, toast, reportError, errorPanel, setPrivacy, isPrivate, releaseModalKeys } from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
 import { VULN_TYPES } from '../lib/models.js';
@@ -15,9 +15,9 @@ import { formatClock, dateKey } from '../lib/time.js';
 
 import { renderDashboard } from './views/dashboard.js';
 import { renderDay } from './views/day.js';
-import { renderFindings } from './views/findings.js';
-import { renderPrograms } from './views/programs.js';
-import { renderGoals } from './views/goals.js';
+import { renderFindings, closeEditor as closeFindingEditor } from './views/findings.js';
+import { renderPrograms, closeEditor as closeProgramEditor } from './views/programs.js';
+import { renderGoals, closeEditor as closeGoalEditor } from './views/goals.js';
 import { renderData } from './views/data.js';
 
 const VIEWS = {
@@ -28,6 +28,19 @@ const VIEWS = {
   goals: renderGoals,
   data: renderData,
 };
+
+/**
+ * Views that pin the page and scroll their own content pane. The Dashboard is
+ * deliberately absent: it keeps scrolling as a whole, exactly as before.
+ */
+const FIXED_VIEWS = new Set(['findings', 'goals', 'programs', 'data', 'day']);
+
+const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor];
+
+/** Close every view's dialog when the user moves to a different view. */
+function leaveView() {
+  for (const close of CLOSE_EDITORS) close();
+}
 
 const state = {
   view: 'dashboard',
@@ -82,8 +95,11 @@ async function reload() {
 /* --------------------------------------------------------------- render -- */
 
 function render() {
+  // A modal from the previous render is about to be discarded with the DOM.
+  releaseModalKeys();
   const root = clear($('#view'));
   const renderer = VIEWS[state.view] ?? renderDashboard;
+  root.classList.toggle('view-fixed', FIXED_VIEWS.has(state.view));
 
   for (const btn of $$('.nav-btn')) {
     btn.classList.toggle('is-active', btn.dataset.view === state.view);
@@ -130,12 +146,14 @@ function render() {
 function applyHash() {
   const raw = location.hash.replace(/^#/, '');
   const [view, param] = raw.split('/');
+  if (view && VIEWS[view] && view !== state.view) leaveView();
   if (view && VIEWS[view]) state.view = view;
   if (view === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
   render();
 }
 
 function navigate(view) {
+  if (view !== state.view) leaveView();
   state.view = view;
   location.hash = view === 'day' ? `day/${state.dayKey}` : view;
   // hashchange fires and calls render(); set it here too for the no-change case.

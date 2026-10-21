@@ -27,7 +27,19 @@ async function check(name, fn) {
     results.push(`  ok   ${name}`);
   } catch (err) {
     failed += 1;
-    results.push(`  FAIL ${name}\n       ${err.message.split('\n').filter(Boolean).slice(0, 3).join(' | ')}`);
+    const detail = err.message.split('\n').filter(Boolean).slice(0, 3).join(' | ');
+    let state = '';
+    try {
+      const snap = await page.evaluate(() => ({
+        hash: location.hash,
+        modals: document.querySelectorAll('.modal').length,
+        plusButtons: [...document.querySelectorAll('button')].map((b) => b.textContent.trim()).filter((t) => t.startsWith('+')),
+        h2: [...document.querySelectorAll('h2')].map((h) => h.textContent),
+        viewLen: document.querySelector('#view')?.innerHTML.length,
+      }));
+      state = `\n       state: ${JSON.stringify(snap)}`;
+    } catch { /* the page may be closed */ }
+    results.push(`  FAIL ${name}\n       ${detail}${state}`);
   }
 }
 
@@ -160,6 +172,8 @@ await check('app: the findings editor restores its draft after navigating away',
   await page.waitForFunction(
     () => document.querySelector('.editor-form input[type=text]')?.value === 'Draft that must survive',
     null, { timeout: 5000 });
+  // The draft must survive inside the dialog too.
+  assert(await page.locator('.modal').count() === 1, 'the editor should be a dialog');
 });
 
 await check('app: "Discard draft" clears it, Close does not', async () => {
@@ -186,21 +200,30 @@ await check('app: "Discard draft" clears it, Close does not', async () => {
 
 /* =============================================== FORM POSITION & ORDER === */
 
-await check('the new-finding form opens ABOVE the list', async () => {
+await check('the new-finding form opens in a dialog that never moves the list', async () => {
   await page.goto(appUrl('#findings'));
-  await page.waitForSelector('.view-head');
+  await page.reload();
+  await page.waitForSelector('.table');
+  const listBefore = await page.locator('.panel-fill').boundingBox();
+
   await page.click('button:text("+ New finding")');
-  await page.waitForSelector('.editor-wrap');
-  const order = await page.evaluate(() => {
-    const nodes = [...document.querySelectorAll('.editor-wrap, .panel')];
-    const editor = nodes.findIndex((n) => n.classList.contains('editor-wrap'));
-    const list = nodes.findIndex((n) => n.querySelector('.table, .empty'));
-    return { editor, list };
+  await page.waitForSelector('.modal');
+  const after = await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    const de = document.documentElement;
+    return {
+      modalFits: m.getBoundingClientRect().bottom <= window.innerHeight + 1,
+      pageScrolls: de.scrollHeight > de.clientHeight + 1,
+    };
   });
-  assert(order.editor >= 0 && order.editor < order.list,
-    `editor must precede the list (editor=${order.editor} list=${order.list})`);
-  const box = await page.locator('.editor-wrap').boundingBox();
-  assert(box.y < 700, `editor should be reachable without scrolling (y=${box.y})`);
+  const listAfter = await page.locator('.panel-fill').boundingBox();
+  assert(Math.abs(listAfter.y - listBefore.y) < 1, 'the list must not be pushed down');
+  assert(after.modalFits, 'the dialog must fit the viewport');
+  assert(!after.pageScrolls, 'opening the form must not make the page scroll');
+
+  // Escape closes it.
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
 });
 
 await check('newest is at the top, and numbers are the creation order', async () => {
@@ -388,8 +411,8 @@ await check('a time goal scoped to one target measures only that target', async 
   await page.fill('.editor-form input[type=number] >> nth=0', '60');
   await page.selectOption('.editor-form select >> nth=1', { label: 'Acme Corp' });
   await page.click('button:text("Create goal")');
-  await page.waitForSelector('.goal-card');
-  const card = (await page.textContent('.goal-card')).replace(/\s+/g, ' ');
+  await page.waitForSelector('.goal-row');
+  const card = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
   // 15h logged on Acme against a 60h goal.
   assert(/Acme Corp/.test(card), `scope missing: ${card}`);
   assert(/15h 0m/.test(card), `done should be 15h: ${card}`);
@@ -403,8 +426,8 @@ await check('a financial goal measures bounties paid this month', async () => {
   await page.selectOption('.editor-form select >> nth=0', 'money');
   await page.fill('.editor-form input[type=number] >> nth=0', '2000');
   await page.click('button:text("Create goal")');
-  await page.waitForFunction(() => document.querySelectorAll('.goal-card').length === 2);
-  const cards = await page.$$eval('.goal-card', (ns) => ns.map((n) => n.textContent.replace(/\s+/g, ' ')));
+  await page.waitForFunction(() => document.querySelectorAll('.goal-row').length === 2);
+  const cards = await page.$$eval('.goal-row', (ns) => ns.map((n) => n.textContent.replace(/\s+/g, ' ')));
   const moneyCard = cards.find((c) => /\$2,000/.test(c));
   assert(moneyCard, `money goal card missing: ${cards.join(' || ')}`);
   assert(/\$1,700/.test(moneyCard), `done should be $1,700 (1200+500): ${moneyCard}`);
@@ -430,22 +453,22 @@ await check('goals are per month: another month shows none', async () => {
   await page.waitForTimeout(600);
   assert(/No goals for/.test(await page.textContent('.empty')), 'previous month should be empty');
   await page.click('button:text("This month")');
-  await page.waitForSelector('.goal-card');
+  await page.waitForSelector('.goal-row');
 });
 
 await check('a goal can be edited and deleted', async () => {
-  await page.click('.goal-card button:text("Edit") >> nth=0');
+  await page.click('.goal-row button:text("Edit") >> nth=0');
   await page.waitForSelector('.editor-form');
   await page.fill('.editor-form input[type=number] >> nth=0', '30');
   await page.click('button:text("Save goal")');
   await page.waitForTimeout(800);
-  const cards = await page.$$eval('.goal-card', (ns) => ns.map((n) => n.textContent.replace(/\s+/g, ' ')));
+  const cards = await page.$$eval('.goal-row', (ns) => ns.map((n) => n.textContent.replace(/\s+/g, ' ')));
   assert(cards.some((c) => /50%/.test(c)), `15h of 30h should read 50%: ${cards.join(' || ')}`);
 
   const before = cards.length;
   page.once('dialog', (d) => d.accept());
-  await page.click('.goal-card button:text("Delete") >> nth=0');
-  await page.waitForFunction((n) => document.querySelectorAll('.goal-card').length === n - 1, before);
+  await page.click('.goal-row button:text("✕") >> nth=0');
+  await page.waitForFunction((n) => document.querySelectorAll('.goal-row').length === n - 1, before);
 });
 
 /* ============================================================= PRIVACY === */
@@ -503,8 +526,8 @@ await check('masking reaches the findings list, totals and goals', async () => {
 
   await page.goto(appUrl('#goals'));
   await page.reload();
-  await page.waitForSelector('.goal-card');
-  const goalsText = await page.textContent('.goal-grid');
+  await page.waitForSelector('.goal-row');
+  const goalsText = await page.textContent('.goal-list');
   assert(!/\$\d/.test(goalsText), `an amount leaked into goals: ${goalsText.replace(/\s+/g, ' ').slice(0, 200)}`);
 });
 
@@ -541,6 +564,153 @@ await check('privacy survives a full browser restart and toggles back off', asyn
     .map((n) => [n.querySelector('.stat-label').textContent, n.querySelector('.stat-value').textContent])
     .find(([l]) => l === 'Paid Bounty')[1]);
   assert(/\$/.test(shown), `amounts did not come back: ${shown}`);
+});
+
+/* ============================================================== LAYOUT === */
+
+await check('the page never scrolls — only the inner pane does', async () => {
+  // A heavy data set is the real test: 60 findings and a dozen goals.
+  await page.evaluate(async () => {
+    const db = await import('./../lib/db.js');
+    const repo = await import('./../lib/repo.js');
+    const m = await import('./../lib/models.js');
+    const now = Date.now(); const day = 86400000;
+    for (let j = 0; j < 60; j++) {
+      const createdAt = now - (j % 40) * day;
+      await db.put('findings', {
+        id: `f_bulk_${j}`, ref: 500 + j, title: `Bulk finding ${j} with a fairly long title`,
+        type: 'XSS', programId: null, severity: 'medium', status: 'new', bounty: 0,
+        currency: 'USD', notes: '', url: '', createdAt, updatedAt: now,
+        statusTimestamps: { new: createdAt }, paidAt: null,
+      });
+    }
+    const mk = m.monthKeyOf();
+    for (let g = 0; g < 12; g++) {
+      await repo.saveGoal({ month: mk, type: g % 2 ? 'money' : 'time', target: 10 * (g + 1) });
+    }
+  });
+
+  for (const [w, h] of [[1366, 768], [1920, 1080]]) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const [hash, sel] of [
+      ['#findings', '.table'], ['#goals', '.goal-row'],
+      ['#programs', '.table'], ['#data', '.panel'], ['#day', '.panel'],
+    ]) {
+      await page.goto(appUrl(hash));
+      await page.reload();
+      await page.waitForSelector(sel, { timeout: 10000 });
+      await page.waitForTimeout(250);
+      const r = await page.evaluate(() => {
+        const de = document.documentElement;
+        const b = document.body;
+        return {
+          pageScrolls: de.scrollHeight > de.clientHeight + 1 || b.scrollHeight > b.clientHeight + 1,
+          panes: [...document.querySelectorAll('.scroll-pane')].length,
+        };
+      });
+      assert(!r.pageScrolls, `${hash} at ${w}x${h} scrolls the page`);
+      assert(r.panes > 0, `${hash} has no inner scroll pane`);
+    }
+  }
+});
+
+await check('the findings list scrolls inside its own pane, header stays put', async () => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.table tbody tr');
+
+  const pane = page.locator('.scroll-pane').first();
+  const headBefore = await page.locator('.table thead th').first().boundingBox();
+  const canScroll = await pane.evaluate((n) => n.scrollHeight > n.clientHeight + 1);
+  assert(canScroll, 'the list pane should have something to scroll');
+
+  await pane.evaluate((n) => { n.scrollTop = 400; });
+  await page.waitForTimeout(250);
+  const r = await page.evaluate(() => ({
+    paneScrolled: document.querySelector('.scroll-pane').scrollTop,
+    pageScrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
+    filtersVisible: document.querySelector('.filter-search').getBoundingClientRect().top > 0,
+  }));
+  const headAfter = await page.locator('.table thead th').first().boundingBox();
+  assert(r.paneScrolled > 300, 'the pane should have scrolled');
+  assert(!r.pageScrolls, 'the page must still not scroll');
+  assert(r.filtersVisible, 'the filters must stay on screen');
+  assert(Math.abs(headAfter.y - headBefore.y) < 2,
+    `the table header must stay sticky (${headBefore.y} -> ${headAfter.y})`);
+});
+
+await check('goals fit one screen: list and chart side by side', async () => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  const r = await page.evaluate(() => {
+    const panels = [...document.querySelectorAll('.goals-body > .panel')];
+    const [a, b] = panels.map((n) => n.getBoundingClientRect());
+    const svg = document.querySelector('.hbar-svg');
+    const rows = document.querySelectorAll('.goal-row').length;
+    return {
+      panels: panels.length,
+      sideBySide: Boolean(a && b) && Math.abs(a.top - b.top) < 4 && b.left > a.right - 4,
+      bottomWithin: Math.max(...panels.map((n) => n.getBoundingClientRect().bottom)) <= window.innerHeight + 1,
+      barHeight: svg ? Number(svg.querySelector('rect')?.getAttribute('height')) : null,
+      rows,
+      pageScrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
+    };
+  });
+  assert(r.panels === 2, `expected list + chart, got ${r.panels}`);
+  assert(r.sideBySide, 'the two panes should sit side by side at 1366px');
+  assert(r.bottomWithin, 'both panes must fit the viewport');
+  assert(!r.pageScrolls, 'goals must not scroll the page');
+  assert(r.rows >= 12, `expected the seeded goals, got ${r.rows}`);
+  assert(r.barHeight !== null && r.barHeight <= 10, `chart bars should be thin, got ${r.barHeight}`);
+});
+
+await check('goals stack on a narrow screen', async () => {
+  await page.setViewportSize({ width: 900, height: 768 });
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  const stacked = await page.evaluate(() => {
+    const [a, b] = [...document.querySelectorAll('.goals-body > .panel')].map((n) => n.getBoundingClientRect());
+    return b.top >= a.bottom - 4;
+  });
+  assert(stacked, 'the panes should stack below 1100px');
+  await page.setViewportSize({ width: 1366, height: 768 });
+});
+
+await check('the goals empty state is small', async () => {
+  const prev = await page.evaluate(() => {
+    const d = new Date(); d.setMonth(d.getMonth() - 2);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.waitForSelector('.month-picker');
+  await page.fill('.month-picker', prev);
+  await page.waitForTimeout(500);
+  const box = await page.locator('.empty-compact').first().boundingBox();
+  assert(box.height < 80, `empty state is ${box.height}px tall — should be compact`);
+  await page.click('button:text("This month")');
+  await page.waitForSelector('.goal-row');
+});
+
+await check('the dashboard is untouched and still scrolls as a whole', async () => {
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.waitForSelector('.stat-grid .stat');
+  const r = await page.evaluate(() => {
+    const main = document.querySelector('.app-main');
+    return {
+      fixed: main.classList.contains('view-fixed'),
+      mainScrolls: main.scrollHeight > main.clientHeight + 1,
+      panes: document.querySelectorAll('.scroll-pane').length,
+    };
+  });
+  assert(!r.fixed, 'the dashboard must not use the fixed layout');
+  assert(r.mainScrolls, 'the dashboard still scrolls its content');
+  assert(r.panes === 0, 'the dashboard has no inner scroll panes');
 });
 
 /* ------------------------------------------------------------ integrity -- */
