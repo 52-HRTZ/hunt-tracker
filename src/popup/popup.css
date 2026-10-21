@@ -1,8 +1,20 @@
+/* The popup window is sized from its content, so the root element must carry
+   the theme too — otherwise a white canvas shows at the edges. */
+html {
+  background: var(--bg);
+  overflow-x: hidden;
+}
+
 .popup {
   width: 340px;
   min-height: 320px;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
+  background: var(--bg);
+  /* Nothing may exceed the popup's width and leave a pale gutter. */
+  overflow-x: hidden;
 }
 
 /* ----------------------------------------------------------------- head -- */

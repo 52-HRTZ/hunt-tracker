@@ -428,3 +428,49 @@ test('an export can force real amounts through the mask', () => {
   assert.notEqual(ui.money(500, 'USD', { force: true }), ui.MASK);
   ui.setPrivacy(false);
 });
+
+/* ============================================================== POPUP === */
+
+const { readFileSync } = await import('node:fs');
+const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
+const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
+const baseCss = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+const popupCss = readFileSync(new URL('../src/popup/popup.css', import.meta.url), 'utf8');
+
+test('the popup has no native datalist dropdown left', () => {
+  assert.ok(!/<datalist/i.test(popupHtml), 'popup.html still declares a <datalist>');
+  assert.ok(!/\slist=/i.test(popupHtml), 'an input still points at a native list');
+  assert.ok(!/vuln-types/.test(popupJs), 'popup.js still fills a native datalist');
+});
+
+test('the popup builds the same themed combobox the app uses', () => {
+  assert.match(popupJs, /import \{ combobox \} from '\.\.\/app\/ui\.js'/,
+    'the popup must import the shared component, not reimplement one');
+  assert.match(popupHtml, /id="fs-type-host"/, 'the combobox needs a host element');
+  // The id is preserved so draft autosave and the save handler keep working.
+  assert.match(popupJs, /combo\.input\.id = 'fs-type'/);
+});
+
+test('the root element carries the dark background, not just body', () => {
+  // Chrome paints the popup window from <html>; a background on <body> alone
+  // leaves a white rim around the edges.
+  const htmlRule = /(^|\})\s*html\s*\{[^}]*\}/m.exec(baseCss)?.[0] ?? '';
+  assert.match(htmlRule, /background:\s*var\(--bg\)/, 'base.css html needs the themed background');
+  assert.match(htmlRule, /margin:\s*0/, 'html needs margin: 0');
+  assert.match(htmlRule, /padding:\s*0/, 'html needs padding: 0');
+
+  const bodyRule = /(^|\})\s*body\s*\{[^}]*\}/m.exec(baseCss)?.[0] ?? '';
+  assert.match(bodyRule, /background:\s*var\(--bg\)/);
+  assert.match(bodyRule, /margin:\s*0/);
+  assert.match(bodyRule, /padding:\s*0/);
+
+  // And the popup pins its own root too.
+  assert.match(popupCss, /html\s*\{[^}]*background:\s*var\(--bg\)/);
+});
+
+test('the combobox menu is positioned in the viewport so a popup cannot clip it', () => {
+  const uiCss = baseCss;
+  const menuRule = /\.combo-menu\s*\{[^}]*\}/.exec(uiCss)?.[0] ?? '';
+  assert.match(menuRule, /position:\s*fixed/, 'an absolute menu is clipped by a scrolling sheet');
+  assert.match(menuRule, /overflow-y:\s*auto/, 'a long menu must scroll internally');
+});

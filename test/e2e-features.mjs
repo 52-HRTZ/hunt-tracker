@@ -566,6 +566,173 @@ await check('privacy survives a full browser restart and toggles back off', asyn
   assert(/\$/.test(shown), `amounts did not come back: ${shown}`);
 });
 
+/* =============================================================== POPUP === */
+
+await check('popup: no white rim — the root element is themed', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-edges');
+  await pop.setViewportSize({ width: 340, height: 520 });
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+
+  const r = await pop.evaluate(() => {
+    const html = getComputedStyle(document.documentElement);
+    const body = getComputedStyle(document.body);
+    const de = document.documentElement;
+    return {
+      htmlBg: html.backgroundColor,
+      bodyBg: body.backgroundColor,
+      htmlMargin: html.marginTop + html.marginLeft,
+      bodyMargin: body.marginTop + body.marginLeft,
+      bodyPadding: body.paddingTop + body.paddingLeft,
+      overflowsX: de.scrollWidth > de.clientWidth,
+      overflowsY: document.body.getBoundingClientRect().width > de.clientWidth,
+    };
+  });
+  const pale = (c) => /rgba?\(\s*(2[0-4][0-9]|25[0-5])/.test(c);
+  assert(!pale(r.htmlBg), `html background is pale: ${r.htmlBg}`);
+  assert(!pale(r.bodyBg), `body background is pale: ${r.bodyBg}`);
+  assert(r.htmlBg === r.bodyBg, `root and body must match (${r.htmlBg} vs ${r.bodyBg})`);
+  assert(r.htmlMargin === '0px0px' && r.bodyMargin === '0px0px', 'html/body must have no margin');
+  assert(r.bodyPadding === '0px0px', 'body must have no padding');
+  assert(!r.overflowsX && !r.overflowsY, 'nothing may be wider than the popup');
+  await pop.close();
+});
+
+await check('popup: vulnerability type is the themed combobox, not a native list', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-combo');
+  await pop.setViewportSize({ width: 340, height: 520 });
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#add-finding');
+  await pop.waitForSelector('#finding-sheet:not([hidden])');
+
+  const shape = await pop.evaluate(() => {
+    const input = document.getElementById('fs-type');
+    return {
+      inCombo: Boolean(input?.closest('.combo')),
+      listAttr: input?.getAttribute('list'),
+      datalists: document.querySelectorAll('datalist').length,
+    };
+  });
+  assert(shape.inCombo, 'fs-type must live inside the shared .combo component');
+  assert(!shape.listAttr, `fs-type still points at a native list: ${shape.listAttr}`);
+  assert(shape.datalists === 0, `popup still has ${shape.datalists} datalist(s)`);
+
+  await pop.click('#fs-type');
+  await pop.waitForSelector('.combo-menu:not([hidden])');
+  const menu = await pop.evaluate(() => {
+    const m = document.querySelector('.combo-menu');
+    const r = m.getBoundingClientRect();
+    const opt = m.querySelector('.combo-option');
+    return {
+      bg: getComputedStyle(m).backgroundColor,
+      optColor: getComputedStyle(opt).color,
+      position: getComputedStyle(m).position,
+      inside: r.left >= -1 && r.right <= window.innerWidth + 1
+        && r.top >= -1 && r.bottom <= window.innerHeight + 1,
+      options: [...m.querySelectorAll('.combo-option')].map((o) => o.textContent),
+    };
+  });
+  const pale = (c) => /rgba?\(\s*(2[0-4][0-9]|25[0-5])/.test(c);
+  assert(!pale(menu.bg), `menu background is pale: ${menu.bg}`);
+  assert(menu.position === 'fixed', 'the menu must escape the sheet to avoid clipping');
+  assert(menu.inside, 'the menu must fit inside the popup');
+  assert(menu.options.includes('XSS') && menu.options.includes('IDOR'),
+    `defaults missing: ${menu.options.join(',')}`);
+  await pop.close();
+});
+
+await check('popup: combobox keyboard — arrows, Enter, Escape', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-keys');
+  await pop.setViewportSize({ width: 340, height: 520 });
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#add-finding');
+  await pop.waitForSelector('#finding-sheet:not([hidden])');
+
+  await pop.click('#fs-type');
+  await pop.waitForSelector('.combo-menu:not([hidden])');
+  await pop.keyboard.press('ArrowDown');
+  await pop.keyboard.press('ArrowDown');
+  await pop.keyboard.press('Enter');
+  await pop.waitForTimeout(200);
+  assert(await pop.inputValue('#fs-type') === 'IDOR', 'Enter should pick the highlighted option');
+  assert(await pop.evaluate(() => document.querySelector('.combo-menu').hidden),
+    'the menu must close after picking');
+
+  await pop.click('#fs-type');
+  await pop.waitForSelector('.combo-menu:not([hidden])');
+  await pop.keyboard.press('Escape');
+  await pop.waitForTimeout(150);
+  assert(await pop.evaluate(() => document.querySelector('.combo-menu').hidden),
+    'Escape must close the menu');
+  await pop.close();
+});
+
+await check('popup: a custom type is accepted and later suggested', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-custom');
+  await pop.setViewportSize({ width: 340, height: 520 });
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#add-finding');
+  await pop.waitForSelector('#finding-sheet:not([hidden])');
+  await pop.fill('#fs-title', 'Popup custom type finding');
+  await pop.fill('#fs-type', 'Cache Poisoning');
+  await pop.click('#finding-form button[type=submit]');
+  await pop.waitForTimeout(900);
+  await pop.close();
+
+  const again = await session.ctx.newPage();
+  watch(again, 'popup-custom2');
+  await again.setViewportSize({ width: 340, height: 520 });
+  await again.goto(popupUrl());
+  await again.waitForSelector('#view-idle:not([hidden])');
+  await again.click('#add-finding');
+  await again.waitForSelector('#finding-sheet:not([hidden])');
+  await again.fill('#fs-type', 'cache');
+  await again.waitForTimeout(300);
+  const opts = await again.$$eval('.combo-option', (ns) => ns.map((n) => n.textContent));
+  assert(opts.includes('Cache Poisoning'), `custom type not suggested: ${opts.join(',')}`);
+  await again.close();
+});
+
+await check('popup: every control is themed, none render pale', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-controls');
+  await pop.setViewportSize({ width: 340, height: 520 });
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#add-finding');
+  await pop.waitForSelector('#finding-sheet:not([hidden])');
+
+  const r = await pop.evaluate(() => {
+    const pale = (c) => /rgba?\(\s*(2[0-4][0-9]|25[0-5])/.test(c);
+    const bad = [];
+    for (const elNode of document.querySelectorAll('select, input, textarea')) {
+      const cs = getComputedStyle(elNode);
+      if (pale(cs.backgroundColor)) bad.push(`${elNode.id || elNode.type}:${cs.backgroundColor}`);
+    }
+    // Option rows inside a native select are themed too.
+    const opt = document.querySelector('#fs-severity option');
+    const optBg = opt ? getComputedStyle(opt).backgroundColor : '';
+    return {
+      bad,
+      colorScheme: getComputedStyle(document.documentElement).colorScheme,
+      optPale: pale(optBg),
+      controls: document.querySelectorAll('select, input, textarea').length,
+    };
+  });
+  assert(r.bad.length === 0, `pale controls: ${r.bad.join(', ')}`);
+  assert(r.colorScheme.includes('dark'), `color-scheme should be dark, got ${r.colorScheme}`);
+  assert(!r.optPale, 'select options must not render pale');
+  assert(r.controls >= 6, `expected the form controls, found ${r.controls}`);
+  await pop.close();
+});
+
 /* ============================================================== LAYOUT === */
 
 await check('the page never scrolls — only the inner pane does', async () => {

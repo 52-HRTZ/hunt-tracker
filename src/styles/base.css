@@ -38,8 +38,15 @@
    top of the UI swallowing every click. Toggling `el.hidden` must always win. */
 [hidden] { display: none !important; }
 
+html {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+}
+
 body {
   margin: 0;
+  padding: 0;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
@@ -178,11 +185,10 @@ label { display: block; font-size: 11px; text-transform: uppercase; letter-spaci
 .combo-input { width: 100%; }
 
 .combo-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 40;
+  /* Fixed, and placed by script: an absolutely positioned menu is clipped by
+     the popup's scrolling sheet. Above the modal layer so it is never buried. */
+  position: fixed;
+  z-index: 70;
   max-height: 252px;
   overflow-y: auto;
   background: var(--bg-raised);

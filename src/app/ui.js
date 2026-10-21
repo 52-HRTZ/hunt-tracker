@@ -291,19 +291,59 @@ export function combobox({
   let items = [];
   let cursor = -1;
 
+  /**
+   * Place the menu against the input in viewport coordinates, flipping above
+   * when there is more room there. Keeps it inside a 340px popup as readily as
+   * a full page.
+   */
+  const place = () => {
+    if (menu.hidden) return;
+    const r = input.getBoundingClientRect();
+    const GAP = 4;
+    const MARGIN = 8;
+    const below = window.innerHeight - r.bottom - GAP - MARGIN;
+    const above = r.top - GAP - MARGIN;
+    const openUp = below < 120 && above > below;
+    const room = Math.max(72, Math.min(252, openUp ? above : below));
+
+    menu.style.width = `${r.width}px`;
+    menu.style.left = `${Math.max(MARGIN, Math.min(r.left, window.innerWidth - r.width - MARGIN))}px`;
+    menu.style.maxHeight = `${room}px`;
+    if (openUp) {
+      menu.style.top = 'auto';
+      menu.style.bottom = `${window.innerHeight - r.top + GAP}px`;
+    } else {
+      menu.style.bottom = 'auto';
+      menu.style.top = `${r.bottom + GAP}px`;
+    }
+  };
+
+  // Keep it anchored while an ancestor scrolls (capture catches inner panes).
+  const onReflow = () => place();
+
   const close = () => {
+    if (menu.hidden) return;
     menu.hidden = true;
     menu.textContent = '';
     input.setAttribute('aria-expanded', 'false');
     cursor = -1;
+    window.removeEventListener('scroll', onReflow, true);
+    window.removeEventListener('resize', onReflow);
   };
 
+  // Picking an option fires `input` so draft autosave sees the new value — but
+  // that is the same event that opens the menu, so guard against reopening on
+  // our own notification.
+  let committing = false;
+
   const commit = (val) => {
+    committing = true;
     input.value = val;
-    close();
     onChange?.(val);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    committing = false;
+    close();
   };
 
   const highlight = (next) => {
@@ -315,6 +355,7 @@ export function combobox({
   };
 
   const open = () => {
+    if (committing) return;
     const query = input.value.trim().toLowerCase();
     // Matching, not filtering to nothing: an unmatched query is a NEW type,
     // which the caller is free to save.
@@ -335,12 +376,21 @@ export function combobox({
         onMousedown: (e) => { e.preventDefault(); commit(opt); },
       }, opt));
     }
+    const wasOpen = !menu.hidden;
     menu.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     cursor = -1;
+    if (!wasOpen) {
+      window.addEventListener('scroll', onReflow, true);
+      window.addEventListener('resize', onReflow);
+    }
+    place();
   };
 
   input.addEventListener('focus', open);
+  // Clicking an already-focused field fires no focus event, so without this a
+  // menu closed by Enter or Escape could not be reopened by clicking.
+  input.addEventListener('click', open);
   input.addEventListener('input', open);
   input.addEventListener('blur', () => setTimeout(close, 120));
   input.addEventListener('keydown', (e) => {

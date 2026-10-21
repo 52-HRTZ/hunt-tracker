@@ -8,6 +8,8 @@
 
 import * as repo from '../lib/repo.js';
 import { bindDraftForm } from '../lib/drafts.js';
+// The very same component the dashboard uses, so the two cannot drift.
+import { combobox } from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
 import {
@@ -82,6 +84,34 @@ function money(amount, currency = 'USD') {
 function openApp(hash = '') {
   chrome.tabs.create({ url: chrome.runtime.getURL(`src/app/app.html${hash}`) });
   window.close();
+}
+
+/* ------------------------------------------------------------- combobox -- */
+
+/**
+ * Replace the plain field with the themed searchable combobox. It keeps the
+ * id `fs-type`, so the draft binding and the save handler are unchanged.
+ */
+function buildTypeCombo(settings) {
+  const host = $('fs-type-host');
+  if (!host) return;
+  const custom = Array.isArray(settings?.customVulnTypes) ? settings.customVulnTypes : [];
+  const seen = new Set();
+  const options = [];
+  for (const t of [...VULN_TYPES, ...custom]) {
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    options.push(t);
+  }
+
+  const combo = combobox({
+    options,
+    placeholder: 'Type to search or enter your own',
+  });
+  combo.input.id = 'fs-type';
+  host.textContent = '';
+  host.appendChild(combo.wrap);
 }
 
 /* -------------------------------------------------------------- privacy -- */
@@ -426,13 +456,7 @@ async function boot() {
     syncPrivacyButton();
 
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
-    const list = $('vuln-types');
-    const custom = Array.isArray(settings.customVulnTypes) ? settings.customVulnTypes : [];
-    for (const t of [...VULN_TYPES, ...custom]) {
-      const opt = document.createElement('option');
-      opt.value = t;
-      list.appendChild(opt);
-    }
+    buildTypeCombo(settings);
 
     await render();
   } catch (err) {
