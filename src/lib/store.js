@@ -17,6 +17,11 @@ const DEFAULT_PREFS = {
   lastProgramId: null,
   lastActivity: 'hunt',
   dashboardPeriod: 'month',
+  // Privacy mode: mask every money amount. Time data stays visible, because
+  // the point is screenshotting your hours without showing your earnings.
+  hideBounties: false,
+  // The month the Goals view is looking at. null = the current month.
+  goalsMonth: null,
 };
 
 function area() {

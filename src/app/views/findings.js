@@ -6,13 +6,14 @@
  * FindingHistory, which is what makes the lifecycle metrics possible later.
  */
 
-import { el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration } from '../ui.js';
+import { el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration, combobox } from '../ui.js';
 import {
   FINDING_STATUSES, SEVERITIES, VULN_TYPES, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
-import { formatDayLong, dateKey, parseDateInput } from '../../lib/time.js';
+import { formatDayLong, formatDayShort, dateKey, parseDateInput } from '../../lib/time.js';
 import { reportedAt, triagedAt, paidAtOf } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
+import { bindDraftForm } from '../../lib/drafts.js';
 
 const FIELD_LABELS = {
   created: 'Created',
@@ -33,12 +34,19 @@ export function renderFindings(root, ctx) {
   const currency = settings.defaultCurrency;
   const programName = (id) => (id ? (programs.find((p) => p.id === id)?.name ?? 'Deleted program') : '—');
 
+  // One canonical order for the whole view: newest discovery first, ties broken
+  // by creation sequence so the order never wobbles between renders. Numbering
+  // is positional over THIS list, so #1 is always the top row and the sequence
+  // stays gapless after any add, edit or delete.
+  const ordered = orderFindings(findings);
+  const displayNo = new Map(ordered.map((f, i) => [f.id, i + 1]));
+
   /* ---------------------------------------------------------- filtering -- */
   const search = ui.search.trim().toLowerCase();
-  const visible = findings.filter((f) => {
+  const visible = ordered.filter((f) => {
     if (ui.statusFilter !== 'all' && f.status !== ui.statusFilter) return false;
     if (ui.programFilter !== 'all' && (f.programId ?? '') !== ui.programFilter) return false;
-    if (search && !`${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
+    if (search && !`${displayNo.get(f.id)} ${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
     return true;
   });
 
@@ -74,7 +82,7 @@ export function renderFindings(root, ctx) {
     const st = STATUS_BY_ID[f.status];
     const sv = SEVERITY_BY_ID[f.severity];
     return [
-      el('span', { class: 'mono dim' }, `#${f.ref}`),
+      el('span', { class: 'mono dim' }, `#${displayNo.get(f.id)}`),
       el('button', {
         class: 'link-btn truncate',
         title: f.title,
@@ -86,13 +94,14 @@ export function renderFindings(root, ctx) {
       pill(st?.label ?? f.status, st?.color ?? '#64748b'),
       el('span', { class: f.status === 'paid' && f.bounty ? 'tone-money mono' : 'dim mono' },
         f.bounty ? money(f.bounty, f.currency) : '—'),
-      el('span', { class: 'dim nowrap' }, dateKey(f.createdAt)),
+      el('span', { class: 'dim nowrap', title: formatDayLong(dateKey(f.createdAt)) },
+        formatDayShort(dateKey(f.createdAt))),
     ];
   });
 
   const list = table(
     ['#', 'Title', 'Type', 'Program', 'Severity', 'Status',
-      { label: 'Bounty', align: 'right' }, 'Created'],
+      { label: 'Bounty', align: 'right' }, 'Discovered'],
     rows,
     { emptyText: findings.length ? 'No findings match these filters' : 'No findings yet — create one when you find something' },
   );
@@ -107,22 +116,39 @@ export function renderFindings(root, ctx) {
   root.append(
     el('div', { class: 'view-head' },
       el('div', {}, el('h2', {}, 'Findings'),
-        el('div', { class: 'dim' }, 'Created lightweight, updated over time')),
+        el('div', { class: 'dim' }, 'Newest first · numbered from the top')),
       filters),
-    sectionCard('All Findings', el('div', {}, list, totals)),
   );
 
-  if (ui.creating) root.append(renderEditor(null, ctx));
+  // The editor goes ABOVE the list: adding a finding must never mean scrolling
+  // past everything already found.
+  if (ui.creating) root.append(renderEditor(null, ctx, displayNo));
   else if (ui.editingId) {
     const finding = findings.find((f) => f.id === ui.editingId);
-    if (finding) root.append(renderEditor(finding, ctx));
+    if (finding) root.append(renderEditor(finding, ctx, displayNo));
     else ui.editingId = null;
   }
+
+  root.append(sectionCard('All Findings', el('div', {}, list, totals)));
+}
+
+/**
+ * Canonical list order: discovery date descending. `ref` breaks ties so two
+ * findings discovered on the same day keep a deterministic order, which is what
+ * makes the positional numbering stable across renders.
+ */
+export function orderFindings(findings) {
+  return [...findings].sort((a, b) => (b.createdAt - a.createdAt) || (b.ref - a.ref));
+}
+
+/** id -> display number (#1 at the top), over the canonical order. */
+export function numberFindings(findings) {
+  return new Map(orderFindings(findings).map((f, i) => [f.id, i + 1]));
 }
 
 /* -------------------------------------------------------------- editor -- */
 
-function renderEditor(finding, ctx) {
+function renderEditor(finding, ctx, displayNo = new Map()) {
   const { programs, settings, history, reload } = ctx;
   const isNew = !finding;
   const values = finding ?? {
@@ -134,7 +160,12 @@ function renderEditor(finding, ctx) {
   const field = (label, control) => el('div', { class: 'field' }, el('label', {}, label), control);
 
   const titleInput = el('input', { type: 'text', value: values.title, maxlength: '200', placeholder: 'Broken access control in Nutrition Hub' });
-  const typeInput = el('input', { type: 'text', value: values.type, list: 'vuln-types-app', placeholder: 'IDOR / BOLA' });
+  const typeCombo = combobox({
+    value: values.type ?? '',
+    options: vulnTypeOptions(settings),
+    placeholder: 'Type to search or enter your own',
+  });
+  const typeInput = typeCombo.input;
   const programSelect = el('select', {},
     el('option', { value: '' }, 'No program'),
     programs.map((p) => el('option', {
@@ -157,6 +188,34 @@ function renderEditor(finding, ctx) {
 
   const close = () => { ui.editingId = null; ui.creating = false; ctx.rerender(); };
 
+  // Closing the editor must NOT wipe what was typed — that is the accident the
+  // draft exists for. Only a successful save or an explicit Discard clears it.
+  const draft = bindDraftForm({
+    formId: isNew ? 'finding:new' : `finding:${finding.id}`,
+    fields: {
+      title: titleInput,
+      type: typeInput,
+      programId: programSelect,
+      severity: severitySelect,
+      status: statusSelect,
+      bounty: bountyInput,
+      currency: currencySelect,
+      url: urlInput,
+      notes: notesInput,
+      ...(isNew ? { discoveryDate: discoveryDateInput } : {}),
+    },
+  });
+  draft.restore().then((restored) => {
+    if (restored) toast('Restored your unsaved draft');
+  });
+
+  async function discard() {
+    if (!confirm('Discard this draft? What you typed here will be cleared.')) return;
+    await draft.clear();
+    toast('Draft discarded');
+    close();
+  }
+
   async function save() {
     const title = titleInput.value.trim();
     if (!title) { toast('A title is required', 'err'); titleInput.focus(); return; }
@@ -178,13 +237,16 @@ function renderEditor(finding, ctx) {
     try {
       if (isNew) {
         const created = await repo.createFinding(patch);
-        toast(`Finding #${created.ref} created`);
+        toast('Finding created');
         ui.creating = false;
         ui.editingId = created.id;
       } else {
         await repo.updateFinding(finding.id, patch);
         toast('Finding updated');
       }
+      // A type the user invented is worth suggesting next time.
+      await repo.rememberVulnType(patch.type);
+      await draft.clear();
       await reload();
     } catch (err) {
       reportError(err, 'saving finding');
@@ -192,9 +254,10 @@ function renderEditor(finding, ctx) {
   }
 
   async function remove() {
-    if (!confirm(`Delete finding #${finding.ref} "${finding.title}" and its history? This cannot be undone.`)) return;
+    if (!confirm(`Delete "${finding.title}" and its history? This cannot be undone.`)) return;
     try {
       await repo.deleteFinding(finding.id);
+      await draft.clear();
       toast('Finding deleted');
       close();
       await reload();
@@ -212,7 +275,7 @@ function renderEditor(finding, ctx) {
         onClick: async () => {
           try {
             await repo.updateFinding(finding.id, { status: s.id });
-            toast(`#${finding.ref} → ${s.label}`);
+            toast(`Moved to ${s.label}`);
             await reload();
           } catch (err) {
             reportError(err, 'changing status');
@@ -224,7 +287,7 @@ function renderEditor(finding, ctx) {
   const form = el('div', { class: 'editor-form' },
     field('Title', titleInput),
     el('div', { class: 'field-row' },
-      field('Vulnerability type', typeInput),
+      field('Vulnerability type', typeCombo.wrap),
       field('Program', programSelect)),
     el('div', { class: 'field-row' },
       field('Severity', severitySelect),
@@ -241,11 +304,12 @@ function renderEditor(finding, ctx) {
     el('div', { class: 'editor-actions' },
       finding ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
       el('span', { style: { flex: '1' } }),
+      el('button', { class: 'btn-sm', onClick: discard, title: 'Clear the saved draft for this form' }, 'Discard draft'),
       el('button', { class: 'btn-sm', onClick: close }, 'Close'),
       el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create finding' : 'Save changes')));
 
   const panels = [sectionCard(
-    isNew ? 'New finding' : `Finding #${finding.ref}`,
+    isNew ? 'New finding' : `Finding #${displayNo.get(finding.id) ?? finding.ref}`,
     el('div', {}, quickStatus, form),
   )];
 
@@ -298,4 +362,19 @@ function renderTimings(finding) {
     ['Paid', paid ? formatDayLong(dateKey(paid)) : '—', paid && tri ? coarseDuration(paid - tri) : '—'],
   ];
   return table(['Milestone', 'Date', { label: 'Elapsed', align: 'right' }], rows);
+}
+
+
+/** Default types plus whatever the user has typed before, de-duplicated. */
+export function vulnTypeOptions(settings) {
+  const custom = Array.isArray(settings?.customVulnTypes) ? settings.customVulnTypes : [];
+  const seen = new Set();
+  const out = [];
+  for (const t of [...VULN_TYPES, ...custom]) {
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+  }
+  return out;
 }

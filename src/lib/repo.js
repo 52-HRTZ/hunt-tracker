@@ -7,7 +7,7 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import {
-  makeProgram, makeSession, makeFinding, makeGoal, newId,
+  makeProgram, makeSession, makeFinding, makeGoal, newId, VULN_TYPES,
   STATUS_BY_ID, SEVERITY_BY_ID,
 } from './models.js';
 import { dateKey } from './time.js';
@@ -264,9 +264,9 @@ export async function allHistory() {
 
 /* -------------------------------------------------------------- goals ---- */
 
-export async function listGoals({ includeInactive = false } = {}) {
+export async function listGoals({ month = null } = {}) {
   const all = await db.getAll(db.STORE.GOALS);
-  const rows = includeInactive ? all : all.filter((g) => g.active);
+  const rows = month ? all.filter((g) => g.month === month) : all;
   return rows.sort((a, b) => a.createdAt - b.createdAt);
 }
 
@@ -275,13 +275,13 @@ export async function getGoal(id) {
 }
 
 export async function saveGoal(input) {
-  if (!input.target || Number(input.target) <= 0)
-    throw new Error('Target must be a positive number');
-  if (!input.metric) throw new Error('Metric is required');
-  if (!input.period) throw new Error('Period is required');
+  const target = Number(input.target);
+  if (!target || target <= 0) throw new Error('Target must be a positive number');
+  if (!input.month || !/^\d{4}-\d{2}$/.test(input.month)) throw new Error('A month is required');
+  if (input.type !== 'time' && input.type !== 'money') throw new Error('Pick a goal type');
 
   const existing = input.id ? await getGoal(input.id) : null;
-  const goal = makeGoal({ ...existing, ...input });
+  const goal = makeGoal({ ...existing, ...input, target });
   await db.put(db.STORE.GOALS, goal);
   return goal;
 }
@@ -290,10 +290,37 @@ export async function deleteGoal(id) {
   await db.remove(db.STORE.GOALS, id);
 }
 
-export async function toggleGoalActive(id) {
-  const goal = await getGoal(id);
-  if (!goal) throw new Error('Goal not found');
-  return saveGoal({ ...goal, active: !goal.active });
+/* --------------------------------------------------- custom vuln types --- */
+
+/**
+ * Types the user typed themselves. Kept beside the defaults so the combobox
+ * can suggest them next time without ever restricting what can be entered.
+ */
+export async function listCustomVulnTypes() {
+  const settings = await db.getSettings();
+  return Array.isArray(settings.customVulnTypes) ? settings.customVulnTypes : [];
+}
+
+/** Remember a free-text type. No-op for blanks and for the built-in defaults. */
+export async function rememberVulnType(rawValue) {
+  const value = (rawValue ?? '').trim();
+  if (!value) return null;
+  const isDefault = VULN_TYPES.some((t) => t.toLowerCase() === value.toLowerCase());
+  if (isDefault) return null;
+
+  const current = await listCustomVulnTypes();
+  if (current.some((t) => t.toLowerCase() === value.toLowerCase())) return null;
+
+  const next = [...current, value].sort((a, b) => a.localeCompare(b));
+  await db.saveSettings({ customVulnTypes: next });
+  return value;
+}
+
+export async function forgetVulnType(value) {
+  const current = await listCustomVulnTypes();
+  const next = current.filter((t) => t !== value);
+  await db.saveSettings({ customVulnTypes: next });
+  return next;
 }
 
 /* ------------------------------------------------------------ formatting -- */
@@ -313,7 +340,7 @@ export async function loadAll() {
     listSessions(),
     listFindings(),
     allHistory(),
-    listGoals({ includeInactive: true }),
+    listGoals(),
     db.getSettings(),
     store.getPrefs(),
     store.getActiveSession(),

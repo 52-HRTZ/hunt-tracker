@@ -29,6 +29,7 @@ export const FINDING_STATUSES = [
   { id: 'testing', label: 'Testing', color: '#a78bfa' },
   { id: 'confirmed', label: 'Confirmed', color: '#38bdf8' },
   { id: 'reported', label: 'Reported', color: '#818cf8' },
+  { id: 'pending', label: 'Pending Program', color: '#2dd4bf' },
   { id: 'triaged', label: 'Triaged', color: '#fbbf24' },
   { id: 'paid', label: 'Paid', color: '#34d399', terminal: true, resolvedPositive: true },
   { id: 'duplicate', label: 'Duplicate', color: '#f59e0b', terminal: true },
@@ -40,7 +41,7 @@ export const FINDING_STATUSES = [
 export const STATUS_BY_ID = Object.fromEntries(FINDING_STATUSES.map((s) => [s.id, s]));
 
 /** Statuses that mean "this was submitted to the program". */
-export const REPORTED_STATUSES = ['reported', 'triaged', 'paid', 'duplicate', 'informative', 'rejected', 'closed'];
+export const REPORTED_STATUSES = ['reported', 'pending', 'triaged', 'paid', 'duplicate', 'informative', 'rejected', 'closed'];
 
 /** Statuses that mean "the program accepted it as a real issue". */
 export const ACCEPTED_STATUSES = ['triaged', 'paid', 'closed'];
@@ -60,10 +61,9 @@ export const SEVERITY_BY_ID = Object.fromEntries(SEVERITIES.map((s) => [s.id, s]
 
 /** Suggested vulnerability types. Free text is always allowed — this is only a datalist. */
 export const VULN_TYPES = [
-  'IDOR / BOLA', 'Broken Access Control', 'XSS (Reflected)', 'XSS (Stored)', 'XSS (DOM)',
-  'SQL Injection', 'SSRF', 'CSRF', 'RCE', 'XXE', 'Open Redirect', 'Path Traversal',
-  'Authentication Bypass', 'Business Logic', 'Information Disclosure', 'Subdomain Takeover',
-  'Race Condition', 'Insecure Deserialization', 'Rate Limiting', 'Misconfiguration', 'Other',
+  'XSS', 'IDOR', 'SSRF', 'SQL Injection', 'CSRF', 'Open Redirect', 'RCE',
+  'Auth Bypass', 'Business Logic', 'Information Disclosure',
+  'Subdomain Takeover', 'Rate Limiting', 'Race Condition', 'Access Control',
 ];
 
 export const PLATFORMS = ['HackerOne', 'Bugcrowd', 'Intigriti', 'YesWeHack', 'Synack', 'Private', 'Self-hosted', 'Other'];
@@ -135,37 +135,36 @@ export function makeFinding(input = {}) {
   };
 }
 
-export const GOAL_METRICS = [
-  { id: 'findings', label: 'Findings',      unit: 'bugs',     icon: '🐛' },
-  { id: 'bounty',   label: 'Paid Bounty',   unit: 'money',    icon: '💰' },
-  { id: 'hours',    label: 'Focused Hours', unit: 'h',        icon: '⏱' },
-  { id: 'sessions', label: 'Sessions',      unit: 'sessions', icon: '▶' },
+export const GOAL_TYPES = [
+  { id: 'time',  label: 'Time',      unit: 'hours', icon: '\u23F1' },
+  { id: 'money', label: 'Financial', unit: 'money', icon: '\u{1F4B0}' },
 ];
 
-export const GOAL_PERIODS = [
-  { id: 'daily',     label: 'Daily'     },
-  { id: 'weekly',    label: 'Weekly'    },
-  { id: 'monthly',   label: 'Monthly'   },
-  { id: 'quarterly', label: 'Quarterly' },
-  { id: 'yearly',    label: 'Yearly'    },
-];
+export const GOAL_TYPE_BY_ID = Object.fromEntries(GOAL_TYPES.map((t) => [t.id, t]));
 
-export const GOAL_METRIC_BY_ID = Object.fromEntries(GOAL_METRICS.map((m) => [m.id, m]));
-export const GOAL_PERIOD_BY_ID = Object.fromEntries(GOAL_PERIODS.map((p) => [p.id, p]));
-
+/**
+ * A goal is always anchored to one calendar month, because that is the window
+ * a hunter actually plans in. Progress is never stored — it is recomputed from
+ * sessions and findings, so a goal can never disagree with the dashboard.
+ */
 export function makeGoal(input = {}) {
   const now = Date.now();
   return {
-    id:        input.id        ?? newId('g_'),
-    label:     (input.label    ?? '').trim(),
-    metric:    input.metric    ?? 'findings',
-    period:    input.period    ?? 'monthly',
-    target:    Number(input.target) || 0,
-    programId: input.programId ?? null,   // null = all programs
-    active:    input.active    !== false,
+    id:        input.id    ?? newId('g_'),
+    month:     input.month ?? monthKeyOf(now),   // 'YYYY-MM'
+    type:      input.type  ?? 'time',            // 'time' | 'money'
+    target:    Number(input.target) || 0,        // hours, or currency units
+    programId: input.programId ?? null,          // null = all hunting
+    deadline:  input.deadline ?? null,           // 'YYYY-MM-DD' within the month
     createdAt: input.createdAt ?? now,
     updatedAt: now,
   };
+}
+
+/** Local 'YYYY-MM' for a timestamp. Kept here so models.js stays dependency-free. */
+export function monthKeyOf(ts = Date.now()) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
 export function makeHistoryEntry(input = {}) {
@@ -186,4 +185,7 @@ export const DEFAULT_SETTINGS = {
   activities: DEFAULT_ACTIVITIES,
   // Sessions shorter than this are discarded as mis-taps rather than saved.
   minSessionMs: 30 * 1000,
+  // Vulnerability types the user typed themselves, suggested alongside the
+  // defaults. Never restricts what can be entered.
+  customVulnTypes: [],
 };

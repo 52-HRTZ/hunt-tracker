@@ -7,6 +7,7 @@
  */
 
 import * as repo from '../lib/repo.js';
+import { bindDraftForm } from '../lib/drafts.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
 import {
@@ -21,6 +22,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   settings: null,
+  hideBounties: false,
   programs: [],
   active: null,
   tickHandle: null,
@@ -65,6 +67,9 @@ function fillSelect(select, items, selectedValue, { placeholder = null } = {}) {
 }
 
 function money(amount, currency = 'USD') {
+  // Privacy mode is shared with the dashboard through prefs, so a toggle in
+  // either surface masks both.
+  if (state.hideBounties) return '\u2022\u2022\u2022\u2022';
   try {
     return new Intl.NumberFormat(undefined, {
       style: 'currency', currency, maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
@@ -77,6 +82,28 @@ function money(amount, currency = 'USD') {
 function openApp(hash = '') {
   chrome.tabs.create({ url: chrome.runtime.getURL(`src/app/app.html${hash}`) });
   window.close();
+}
+
+/* -------------------------------------------------------------- privacy -- */
+
+function syncPrivacyButton() {
+  const btn = $('privacy-toggle');
+  if (!btn) return;
+  btn.classList.toggle('is-on', state.hideBounties);
+  btn.setAttribute('aria-pressed', String(state.hideBounties));
+  btn.title = state.hideBounties ? 'Bounties hidden — click to show' : 'Hide bounty amounts';
+  btn.textContent = state.hideBounties ? '\u25CE' : '\u25C9';
+}
+
+async function togglePrivacy() {
+  state.hideBounties = !state.hideBounties;
+  syncPrivacyButton();
+  try {
+    await renderToday();
+    await store.setPrefs({ hideBounties: state.hideBounties });
+  } catch (err) {
+    fail(err, 'saving privacy mode');
+  }
 }
 
 /* ------------------------------------------------------------ rendering -- */
@@ -283,6 +310,7 @@ async function onSaveProgram(event) {
       platform: $('np-platform').value,
       url: $('np-url').value.trim(),
     });
+    await programDraftHandle().clear();
     state.programs = await repo.listPrograms();
     state.prefsProgramId = program.id;
     await store.setPrefs({ lastProgramId: program.id });
@@ -295,13 +323,42 @@ async function onSaveProgram(event) {
   }
 }
 
+let programDraft = null;
+let findingDraft = null;
+
+function programDraftHandle() {
+  if (!programDraft) {
+    programDraft = bindDraftForm({
+      formId: 'popup:program:new',
+      fields: { name: $('np-name'), platform: $('np-platform'), url: $('np-url') },
+    });
+  }
+  return programDraft;
+}
+
+function findingDraftHandle() {
+  if (!findingDraft) {
+    findingDraft = bindDraftForm({
+      formId: 'popup:finding:new',
+      fields: {
+        title: $('fs-title'), type: $('fs-type'), programId: $('fs-program'),
+        severity: $('fs-severity'), notes: $('fs-notes'), date: $('fs-date'),
+      },
+    });
+  }
+  return findingDraft;
+}
+
 function toggleProgramForm(show) {
   $('program-form').hidden = !show;
   $('new-program').disabled = show;
   if (show) {
     $('np-name').value = '';
     $('np-url').value = '';
-    $('np-name').focus();
+    programDraftHandle().restore().then((restored) => {
+      if (restored) toast('Restored your unsaved draft');
+      $('np-name').focus();
+    });
   }
 }
 
@@ -317,7 +374,10 @@ function openFindingSheet() {
   $('fs-notes').value = '';
   $('fs-date').value = '';
   sheet.hidden = false;
-  $('fs-title').focus();
+  findingDraftHandle().restore().then((restored) => {
+    if (restored) toast('Restored your unsaved draft');
+    $('fs-title').focus();
+  });
 }
 
 async function onSaveFinding(event) {
@@ -341,6 +401,8 @@ async function onSaveFinding(event) {
       currency: state.settings.defaultCurrency,
       ...(pickedDate ? { createdAt: pickedDate } : {}),
     });
+    await repo.rememberVulnType($('fs-type').value);
+    await findingDraftHandle().clear();
     $('finding-sheet').hidden = true;
     await renderToday();
     toast(`Finding #${finding.ref} saved`);
@@ -360,10 +422,13 @@ async function boot() {
     state.programs = programs;
     state.prefsProgramId = prefs.lastProgramId;
     state.prefsActivity = prefs.lastActivity;
+    state.hideBounties = prefs.hideBounties === true;
+    syncPrivacyButton();
 
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
     const list = $('vuln-types');
-    for (const t of VULN_TYPES) {
+    const custom = Array.isArray(settings.customVulnTypes) ? settings.customVulnTypes : [];
+    for (const t of [...VULN_TYPES, ...custom]) {
       const opt = document.createElement('option');
       opt.value = t;
       list.appendChild(opt);
@@ -386,6 +451,7 @@ $('program-form').addEventListener('submit', onSaveProgram);
 $('program').addEventListener('change', (e) => store.setPrefs({ lastProgramId: e.target.value || null }));
 $('activity').addEventListener('change', (e) => store.setPrefs({ lastActivity: e.target.value }));
 
+$('privacy-toggle').addEventListener('click', togglePrivacy);
 $('add-finding').addEventListener('click', openFindingSheet);
 $('fs-close').addEventListener('click', () => { $('finding-sheet').hidden = true; });
 $('fs-cancel').addEventListener('click', () => { $('finding-sheet').hidden = true; });
@@ -405,6 +471,15 @@ document.addEventListener('keydown', (e) => {
 // Another popup window or the worker may change the timer underneath us.
 store.onChange((changes) => {
   if ('activeSession' in changes) render().catch((err) => fail(err, 'syncing'));
+  // The dashboard can flip privacy mode; follow it without a reopen.
+  if ('prefs' in changes) {
+    const next = changes.prefs.newValue?.hideBounties === true;
+    if (next !== state.hideBounties) {
+      state.hideBounties = next;
+      syncPrivacyButton();
+      renderToday().catch((err) => fail(err, 'syncing privacy'));
+    }
+  }
 });
 
 document.addEventListener('visibilitychange', () => {

@@ -162,3 +162,5 @@ main { padding: 14px 12px 6px; }
   top: 44px;
   bottom: auto;
 }
+
+.head-actions { display: flex; align-items: center; gap: 2px; }

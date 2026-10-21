@@ -108,6 +108,18 @@ select { cursor: pointer; appearance: none; padding-right: 28px;
   background-repeat: no-repeat;
   background-position: right 9px center;
 }
+/* The native dropdown list renders with the platform's own colours unless the
+   options are painted too, which is what made Type/Status flash white-on-dark. */
+select option,
+select optgroup {
+  background-color: var(--bg-raised);
+  color: var(--text);
+}
+select option:checked {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
 label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em;
   color: var(--text-mute); margin-bottom: 5px; font-weight: 600; }
 
@@ -159,3 +171,53 @@ label { display: block; font-size: 11px; text-transform: uppercase; letter-spaci
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ------------------------------------------------------------ combobox -- */
+
+.combo { position: relative; }
+.combo-input { width: 100%; }
+
+.combo-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 252px;
+  overflow-y: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  padding: 4px;
+}
+
+.combo-option {
+  padding: 6px 9px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.combo-option:hover,
+.combo-option.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* -------------------------------------------------------- privacy mode -- */
+
+.privacy-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-mute);
+  padding: 4px 7px;
+  line-height: 1;
+  font-size: 14px;
+  border-radius: var(--radius-sm);
+}
+.privacy-btn:hover:not(:disabled) { background: var(--bg-raised); color: var(--text); }
+.privacy-btn.is-on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }

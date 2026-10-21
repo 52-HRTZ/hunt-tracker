@@ -24,6 +24,7 @@
 .nav-btn.is-active { background: var(--accent-soft); color: var(--accent); }
 
 .app-status { margin-left: auto; font-size: 12px; }
+.app-head .privacy-btn { margin-left: 2px; flex: 0 0 auto; }
 .timer-live {
   display: inline-flex; align-items: center; gap: 7px;
   color: var(--go-hi); font-weight: 600;
@@ -208,3 +209,34 @@
   margin-top: 6px; padding: 12px 14px;
   border: 1px solid #3d1c1c; border-radius: var(--radius-sm); background: #170e10;
 }
+
+/* ---------------------------------------------------------------- goals -- */
+
+.goal-head-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.month-picker { width: auto; min-width: 150px; }
+
+.goal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.goal-card { display: flex; flex-direction: column; }
+.goal-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.goal-title { font-size: 14px; font-weight: 650; }
+
+.goal-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 11px;
+}
+.goal-stat-v { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.goal-stat-k {
+  font-size: 10px; color: var(--text-mute);
+  text-transform: uppercase; letter-spacing: 0.05em; margin-top: 1px;
+}
+
+.goal-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+
+.hbar-svg { width: 100%; height: auto; display: block; }

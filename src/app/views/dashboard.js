@@ -5,7 +5,7 @@
 
 import {
   el, statTile, sectionCard, barList, columnChart, table,
-  money, num, pct, coarseDuration, pill,
+  money, num, pct, coarseDuration, pill, isPrivate,
 } from '../ui.js';
 import {
   summarize, timeByActivity, byProgram, byType, bySeverity, byStatus,
@@ -106,11 +106,15 @@ export function renderDashboard(root, ctx) {
       { format: (v) => `${v} finding${v === 1 ? '' : 's'}`, color: 'var(--info)' },
     ));
 
+  const hidden = () => el('div', { class: 'empty' }, 'Hidden in privacy mode');
+
   const bountyChart = sectionCard('Bounty Over Time (paid)',
-    columnChart(
-      daily.map((d) => ({ label: formatDayShort(d.key), value: d.bounty })),
-      { format: (v) => money(v, currency), color: 'var(--money)', emptyText: 'No bounties paid yet' },
-    ));
+    isPrivate()
+      ? hidden()
+      : columnChart(
+        daily.map((d) => ({ label: formatDayShort(d.key), value: d.bounty })),
+        { format: (v) => money(v, currency), color: 'var(--money)', emptyText: 'No bounties paid yet' },
+      ));
 
   /* ---------------------------------------------------------- breakdowns -- */
   const activityRows = timeByActivity(inSessions, settings.activities);
@@ -132,7 +136,7 @@ export function renderDashboard(root, ctx) {
     barList(typeRows.map((r) => ({
       ...r,
       color: 'var(--warn)',
-      note: r.bounty ? money(r.bounty, currency, { compact: true }) : null,
+      note: r.bounty && !isPrivate() ? money(r.bounty, currency, { compact: true }) : null,
     })), { format: (v) => num(v), emptyText: 'No findings in this period' }));
 
   const severityPanel = sectionCard('Findings by Severity',
@@ -146,7 +150,7 @@ export function renderDashboard(root, ctx) {
     .filter((r) => r.bounty > 0)
     .map((r) => ({ ...r, value: r.bounty, color: 'var(--money)' }));
   const bountyProgramPanel = sectionCard('Bounty by Program',
-    barList(bountyByProgram, {
+    isPrivate() ? hidden() : barList(bountyByProgram, {
       format: (v) => money(v, currency),
       emptyText: 'No paid bounties in this period',
     }));
@@ -155,7 +159,7 @@ export function renderDashboard(root, ctx) {
     .filter((r) => r.bounty > 0)
     .map((r) => ({ ...r, value: r.bounty, color: 'var(--money)' }));
   const bountyTypePanel = sectionCard('Bounty by Type',
-    barList(bountyByType, {
+    isPrivate() ? hidden() : barList(bountyByType, {
       format: (v) => money(v, currency),
       emptyText: 'No paid bounties in this period',
     }));

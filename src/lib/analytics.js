@@ -366,65 +366,130 @@ export const HOUR_MS = MS.HOUR;
 
 /* --------------------------------------------------------------- goals -- */
 
-/**
- * Compute current-period progress for one goal. PURE — no DB calls.
- *
- * Returns:
- *   current      — measured value so far this period
- *   target       — goal.target
- *   ratio        — current / target  (>= 1.0 means achieved ✓)
- *   done         — ratio >= 1
- *   from, to     — epoch ms boundaries of the current period
- */
-export function goalProgress(goal, sessions, findings, now = Date.now()) {
-  const { from, to } = periodRangeForGoal(goal.period, now);
-
-  const filtSessions = goal.programId
-    ? sessions.filter((s) => s.programId === goal.programId)
-    : sessions;
-  const filtFindings = goal.programId
-    ? findings.filter((f) => f.programId === goal.programId)
-    : findings;
-
-  let current = 0;
-
-  switch (goal.metric) {
-    case 'findings':
-      current = filtFindings.filter((f) => inRange(f.createdAt, from, to)).length;
-      break;
-    case 'bounty': {
-      const paid = filtFindings.filter(
-        (f) => f.status === 'paid' && inRange(paidAtOf(f), from, to),
-      );
-      current = sumMoney(paid.map((f) => f.bounty));
-      break;
-    }
-    case 'hours': {
-      const ms = filtSessions
-        .filter((s) => inRange(s.startTime, from, to))
-        .reduce((acc, s) => acc + (s.durationMs || 0), 0);
-      current = hoursOf(ms);
-      break;
-    }
-    case 'sessions':
-      current = filtSessions.filter((s) => inRange(s.startTime, from, to)).length;
-      break;
-    default:
-      current = 0;
-  }
-
-  const ratio = goal.target > 0 ? current / goal.target : 0;
-  return { current, target: goal.target, ratio, done: ratio >= 1, from, to };
+/** First and last ms of a 'YYYY-MM' month. `to` is exclusive. */
+export function monthRange(monthKeyStr) {
+  const [y, m] = String(monthKeyStr).split('-').map(Number);
+  if (!y || !m) return { from: 0, to: 0 };
+  return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() };
 }
 
-/** {from, to} epoch ms for the current window of a goal period. */
-export function periodRangeForGoal(period, now = Date.now()) {
-  switch (period) {
-    case 'daily':     return { from: startOfDay(now),     to: endOfDay(now) };
-    case 'weekly':    return { from: startOfWeek(now, 1), to: endOfDay(now) };
-    case 'monthly':   return { from: startOfMonth(now),   to: endOfDay(now) };
-    case 'quarterly': return { from: startOfQuarter(now), to: endOfDay(now) };
-    case 'yearly':    return { from: startOfYear(now),    to: endOfDay(now) };
-    default:          return { from: startOfMonth(now),   to: endOfDay(now) };
+/** Number of days in a 'YYYY-MM' month. */
+export function daysInMonth(monthKeyStr) {
+  const [y, m] = String(monthKeyStr).split('-').map(Number);
+  if (!y || !m) return 0;
+  return new Date(y, m, 0).getDate();
+}
+
+/**
+ * The last day a goal may run to: its explicit deadline, or the final day of
+ * its month. Returned as an epoch ms at the END of that day, so a goal due
+ * "today" still has today to be finished in.
+ */
+export function goalDeadlineEnd(goal) {
+  const { from, to } = monthRange(goal.month);
+  if (!from) return 0;
+  if (goal.deadline) {
+    const [y, m, d] = String(goal.deadline).split('-').map(Number);
+    if (y && m && d) {
+      const end = new Date(y, m - 1, d + 1).getTime(); // exclusive end of that day
+      // A deadline outside its own month is clamped rather than trusted.
+      return Math.min(Math.max(end, from), to);
+    }
   }
+  return to;
+}
+
+/**
+ * Whole days still available, counting today. 0 once the deadline has passed,
+ * and the full span when the month is still in the future.
+ */
+export function daysLeftFor(goal, now = Date.now()) {
+  const end = goalDeadlineEnd(goal);
+  const { from } = monthRange(goal.month);
+  if (!end) return 0;
+  const start = Math.max(now, from);
+  if (start >= end) return 0;
+  return Math.ceil((end - startOfDay(start)) / MS.DAY);
+}
+
+/**
+ * Progress for one monthly goal. PURE — arrays in, numbers out.
+ *
+ * Time goals measure logged session hours; financial goals measure bounty that
+ * was actually PAID inside the month. A goal scoped to a program only counts
+ * that program's data.
+ *
+ * Returns: done, target, remaining, ratio, pct, complete, daysLeft,
+ *          pace (per-day needed to finish), from/to window.
+ */
+export function goalProgress(goal, sessions = [], findings = [], now = Date.now()) {
+  const { from, to } = monthRange(goal.month);
+  const scoped = goal.programId ?? null;
+
+  let done = 0;
+  if (goal.type === 'money') {
+    const paid = findings.filter((f) => f.status === 'paid'
+      && (!scoped || f.programId === scoped)
+      && inRange(paidAtOf(f), from, to));
+    done = sumMoney(paid.map((f) => f.bounty));
+  } else {
+    const ms = sessions
+      .filter((s) => (!scoped || s.programId === scoped) && inRange(s.startTime, from, to))
+      .reduce((acc, s) => acc + (s.durationMs || 0), 0);
+    done = hoursOf(ms);
+  }
+
+  const target = Number(goal.target) || 0;
+  const remaining = Math.max(0, target - done);
+  const ratio = target > 0 ? done / target : 0;
+  const daysLeft = daysLeftFor(goal, now);
+
+  return {
+    done,
+    target,
+    remaining,
+    ratio,
+    pct: Math.min(1, ratio),
+    complete: target > 0 && done >= target,
+    daysLeft,
+    // What you must average from here to land it. null when there is nothing
+    // left to do, or no time left to do it in.
+    pace: remaining > 0 && daysLeft > 0 ? remaining / daysLeft : null,
+    from,
+    to,
+  };
+}
+
+/**
+ * Hours logged per program inside a month, joined with that program's time
+ * goal when one exists. Drives the "time vs goal" chart.
+ */
+export function monthTimeByProgram(monthKeyStr, sessions = [], programs = [], goals = []) {
+  const { from, to } = monthRange(monthKeyStr);
+  const names = new Map(programs.map((p) => [p.id, p.name]));
+  const rows = new Map();
+
+  const row = (id) => {
+    if (!rows.has(id)) {
+      rows.set(id, {
+        id,
+        label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
+        hours: 0,
+        goal: 0,
+      });
+    }
+    return rows.get(id);
+  };
+
+  for (const s of sessions) {
+    if (!inRange(s.startTime, from, to)) continue;
+    row(s.programId ?? null).hours += hoursOf(s.durationMs || 0);
+  }
+
+  for (const g of goals) {
+    if (g.month !== monthKeyStr || g.type !== 'time' || !g.programId) continue;
+    row(g.programId).goal += Number(g.target) || 0;
+  }
+
+  return [...rows.values()].sort((a, b) => (b.goal || b.hours) - (a.goal || a.hours));
 }

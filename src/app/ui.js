@@ -56,7 +56,30 @@ export function $$(sel, root = document) {
 
 /* ------------------------------------------------------------ formatting -- */
 
-export function money(amount, currency = 'USD', { compact = false } = {}) {
+/* --------------------------------------------------------------- privacy -- */
+
+/** The mask shown in place of every amount while privacy mode is on. */
+export const MASK = '\u2022\u2022\u2022\u2022';
+
+let privacyOn = false;
+
+/**
+ * Privacy mode is enforced HERE, in the one function every view uses to render
+ * money. Gating the formatter rather than each call site means a new money
+ * readout cannot forget to respect it — and time formatting is untouched, so
+ * hours stay screenshot-able.
+ */
+export function setPrivacy(on) {
+  privacyOn = Boolean(on);
+  return privacyOn;
+}
+
+export function isPrivate() {
+  return privacyOn;
+}
+
+export function money(amount, currency = 'USD', { compact = false, force = false } = {}) {
+  if (privacyOn && !force) return MASK;
   const value = Number(amount) || 0;
   try {
     return new Intl.NumberFormat(undefined, {
@@ -230,4 +253,102 @@ export function errorPanel(context, err) {
   return el('div', { class: 'empty' },
     el('div', {}, `Could not load ${context}.`),
     el('div', { class: 'dim', style: { marginTop: '6px', fontSize: '11.5px' } }, err?.message ?? ''));
+}
+
+/* ------------------------------------------------------------ combobox -- */
+
+/**
+ * A searchable combobox: type anything, or pick from suggestions.
+ *
+ * Built from an <input> plus a styled list rather than a <select>, because a
+ * native select cannot accept free text and its dropdown cannot be themed on
+ * every platform — which is exactly the white-on-dark clash this replaces.
+ *
+ * Returns { wrap, input } — `wrap` goes in the DOM, `input` holds the value.
+ */
+export function combobox({
+  value = '',
+  options = [],
+  placeholder = '',
+  onChange = null,
+  maxVisible = 8,
+} = {}) {
+  const input = el('input', {
+    type: 'text',
+    value,
+    placeholder,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    class: 'combo-input',
+    role: 'combobox',
+    'aria-expanded': 'false',
+    'aria-autocomplete': 'list',
+  });
+
+  const menu = el('div', { class: 'combo-menu', hidden: true, role: 'listbox' });
+  const wrap = el('div', { class: 'combo' }, input, menu);
+
+  let items = [];
+  let cursor = -1;
+
+  const close = () => {
+    menu.hidden = true;
+    menu.textContent = '';
+    input.setAttribute('aria-expanded', 'false');
+    cursor = -1;
+  };
+
+  const commit = (val) => {
+    input.value = val;
+    close();
+    onChange?.(val);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  const highlight = (next) => {
+    const nodes = [...menu.querySelectorAll('.combo-option')];
+    if (!nodes.length) return;
+    cursor = (next + nodes.length) % nodes.length;
+    nodes.forEach((n, i) => n.classList.toggle('is-active', i === cursor));
+    nodes[cursor].scrollIntoView({ block: 'nearest' });
+  };
+
+  const open = () => {
+    const query = input.value.trim().toLowerCase();
+    // Matching, not filtering to nothing: an unmatched query is a NEW type,
+    // which the caller is free to save.
+    items = options
+      .filter((o) => !query || o.toLowerCase().includes(query))
+      .slice(0, maxVisible);
+
+    menu.textContent = '';
+    if (!items.length) {
+      close();
+      return;
+    }
+    for (const opt of items) {
+      menu.append(el('div', {
+        class: 'combo-option',
+        role: 'option',
+        // mousedown, not click: blur would close the menu first.
+        onMousedown: (e) => { e.preventDefault(); commit(opt); },
+      }, opt));
+    }
+    menu.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    cursor = -1;
+  };
+
+  input.addEventListener('focus', open);
+  input.addEventListener('input', open);
+  input.addEventListener('blur', () => setTimeout(close, 120));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (menu.hidden) open(); else highlight(cursor + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); highlight(cursor - 1); }
+    else if (e.key === 'Enter' && !menu.hidden && cursor >= 0) { e.preventDefault(); commit(items[cursor]); }
+    else if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); close(); }
+  });
+
+  return { wrap, input };
 }

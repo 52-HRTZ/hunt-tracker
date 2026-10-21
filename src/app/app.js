@@ -7,7 +7,7 @@
  * instant and every metric consistent with every other metric on screen.
  */
 
-import { el, clear, $, $$, toast, reportError, errorPanel } from './ui.js';
+import { el, clear, $, $$, toast, reportError, errorPanel, setPrivacy, isPrivate } from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
 import { VULN_TYPES } from '../lib/models.js';
@@ -44,6 +44,34 @@ async function loadData() {
   state.data = await repo.loadAll();
   state.active = state.data.active;
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
+  setPrivacy(state.data.prefs.hideBounties === true);
+  syncPrivacyButton();
+}
+
+/* --------------------------------------------------------------- privacy -- */
+
+function syncPrivacyButton() {
+  const btn = $('#privacy-toggle');
+  if (!btn) return;
+  const on = isPrivate();
+  btn.classList.toggle('is-on', on);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.title = on ? 'Bounties hidden — click to show' : 'Hide bounty amounts';
+  // Open eye when amounts are visible, closed eye when they are masked.
+  btn.textContent = on ? '\u25CE' : '\u25C9';
+}
+
+async function togglePrivacy() {
+  const next = !isPrivate();
+  setPrivacy(next);
+  syncPrivacyButton();
+  render();
+  try {
+    await store.setPrefs({ hideBounties: next });
+    if (state.data) state.data.prefs = { ...state.data.prefs, hideBounties: next };
+  } catch (err) {
+    console.warn('[bug-hunt-tracker] could not persist privacy mode', err);
+  }
 }
 
 async function reload() {
@@ -152,9 +180,6 @@ function syncTimerChip() {
 /* ------------------------------------------------------------------ boot -- */
 
 async function boot() {
-  const list = $('#vuln-types-app');
-  for (const t of VULN_TYPES) list.append(el('option', { value: t }));
-
   try {
     await loadData();
   } catch (err) {
@@ -163,11 +188,25 @@ async function boot() {
     return;
   }
 
+  // Suggestions come from the defaults plus whatever the user has typed before.
+  const list = $('#vuln-types-app');
+  const custom = Array.isArray(state.data?.settings?.customVulnTypes)
+    ? state.data.settings.customVulnTypes : [];
+  for (const t of [...VULN_TYPES, ...custom]) list.append(el('option', { value: t }));
+
   applyHash();
   syncTimerChip();
 
   // The popup writes the timer; mirror its state here without a page reload.
   store.onChange(async (changes) => {
+    if ('prefs' in changes) {
+      const next = changes.prefs.newValue?.hideBounties === true;
+      if (next !== isPrivate()) {
+        setPrivacy(next);
+        syncPrivacyButton();
+        render();
+      }
+    }
     if (!('activeSession' in changes)) return;
     state.active = changes.activeSession.newValue ?? null;
     syncTimerChip();
@@ -180,6 +219,8 @@ $('#nav').addEventListener('click', (event) => {
   const btn = event.target.closest('.nav-btn');
   if (btn) navigate(btn.dataset.view);
 });
+
+$('#privacy-toggle').addEventListener('click', togglePrivacy);
 
 window.addEventListener('hashchange', applyHash);
 

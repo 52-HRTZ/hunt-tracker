@@ -7,7 +7,8 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:e2e": "node test/e2e.mjs",
-    "test:all": "npm test && npm run test:e2e"
+    "test:all": "npm test && npm run test:e2e && npm run test:e2e:features",
+    "test:e2e:features": "node test/e2e-features.mjs"
   },
   "license": "MIT",
   "devDependencies": {

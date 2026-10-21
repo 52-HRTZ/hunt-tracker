@@ -1,0 +1,396 @@
+/**
+ * Pure-logic tests for the features added on top of the aggregation engine:
+ * drafts, finding order/numbering, custom vulnerability types, the
+ * "Pending Program" status, monthly goal progress, and privacy mode.
+ *
+ * A tiny chrome.storage.local fake lets the draft and privacy code run under
+ * Node exactly as it does in the extension.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+/* ------------------------------------------------- chrome.storage fake --- */
+
+function installChromeFake() {
+  const data = new Map();
+  const listeners = [];
+  globalThis.chrome = {
+    storage: {
+      local: {
+        async get(key) {
+          if (key == null) return Object.fromEntries(data);
+          if (Array.isArray(key)) {
+            return Object.fromEntries(key.filter((k) => data.has(k)).map((k) => [k, data.get(k)]));
+          }
+          return data.has(key) ? { [key]: data.get(key) } : {};
+        },
+        async set(obj) {
+          const changes = {};
+          for (const [k, v] of Object.entries(obj)) {
+            changes[k] = { oldValue: data.get(k), newValue: v };
+            data.set(k, v);
+          }
+          listeners.forEach((fn) => fn(changes, 'local'));
+        },
+        async remove(keys) {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const changes = {};
+          for (const k of list) {
+            changes[k] = { oldValue: data.get(k), newValue: undefined };
+            data.delete(k);
+          }
+          listeners.forEach((fn) => fn(changes, 'local'));
+        },
+      },
+      onChanged: { addListener: (fn) => listeners.push(fn), removeListener: () => {} },
+    },
+  };
+  return { data, reset: () => data.clear() };
+}
+
+const chromeFake = installChromeFake();
+
+const drafts = await import('../src/lib/drafts.js');
+const models = await import('../src/lib/models.js');
+const analytics = await import('../src/lib/analytics.js');
+const ui = await import('../src/app/ui.js');
+const { orderFindings, numberFindings, vulnTypeOptions } = await import('../src/app/views/findings.js');
+
+const at = (y, m, d, h = 9) => new Date(y, m - 1, d, h).getTime();
+
+/* ============================================================== DRAFTS === */
+
+test('a draft survives being saved and read back', async () => {
+  chromeFake.reset();
+  await drafts.saveDraft('finding:new', { title: 'Half-typed IDOR', type: 'IDOR' });
+  assert.deepEqual(await drafts.getDraft('finding:new'), { title: 'Half-typed IDOR', type: 'IDOR' });
+});
+
+test('an absent draft reads as null, not an error', async () => {
+  chromeFake.reset();
+  assert.equal(await drafts.getDraft('finding:new'), null);
+});
+
+test('clearing a draft removes it', async () => {
+  chromeFake.reset();
+  await drafts.saveDraft('program:new', { name: 'Acme' });
+  await drafts.clearDraft('program:new');
+  assert.equal(await drafts.getDraft('program:new'), null);
+});
+
+test('drafts are namespaced per form and do not collide', async () => {
+  chromeFake.reset();
+  await drafts.saveDraft('finding:new', { title: 'A' });
+  await drafts.saveDraft('finding:f_123', { title: 'B' });
+  await drafts.saveDraft('popup:finding:new', { title: 'C' });
+  assert.equal((await drafts.getDraft('finding:new')).title, 'A');
+  assert.equal((await drafts.getDraft('finding:f_123')).title, 'B');
+  assert.equal((await drafts.getDraft('popup:finding:new')).title, 'C');
+  assert.equal(Object.keys(await drafts.listDrafts()).length, 3);
+});
+
+test('clearAllDrafts removes drafts but leaves other storage alone', async () => {
+  chromeFake.reset();
+  await chrome.storage.local.set({ prefs: { lastActivity: 'hunt' }, activeSession: { id: 's1' } });
+  await drafts.saveDraft('finding:new', { title: 'A' });
+  await drafts.saveDraft('goal:new:2026-10', { target: '100' });
+
+  const cleared = await drafts.clearAllDrafts();
+  assert.equal(cleared, 2);
+  assert.deepEqual(await drafts.listDrafts(), {});
+  // The timer and preferences must not be collateral damage.
+  const rest = await chrome.storage.local.get(null);
+  assert.ok(rest.prefs && rest.activeSession);
+});
+
+test('readFields skips blanks so an untouched form stores nothing', () => {
+  const fields = {
+    title: { value: '' },
+    type: { value: 'XSS' },
+    notes: { value: '   ' },
+  };
+  assert.deepEqual(drafts.readFields(fields), { type: 'XSS', notes: '   ' });
+  assert.deepEqual(drafts.readFields({ a: { value: '' } }), {});
+});
+
+test('debounce fires once after the quiet period', async () => {
+  let calls = 0;
+  const fn = drafts.debounce(() => { calls += 1; }, 20);
+  fn(); fn(); fn();
+  assert.equal(calls, 0, 'must not fire while typing continues');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(calls, 1, 'one write for a burst of keystrokes');
+});
+
+test('debounce can be cancelled and flushed', async () => {
+  let calls = 0;
+  const fn = drafts.debounce(() => { calls += 1; }, 20);
+  fn(); fn.cancel();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(calls, 0);
+  fn.flush();
+  assert.equal(calls, 1);
+});
+
+/* ================================================ FINDING ORDER/NUMBER === */
+
+function findingFixture() {
+  return [
+    models.makeFinding({ id: 'f_old', ref: 1, title: 'Oldest', createdAt: at(2026, 9, 1) }),
+    models.makeFinding({ id: 'f_new', ref: 2, title: 'Newest', createdAt: at(2026, 10, 20) }),
+    models.makeFinding({ id: 'f_mid', ref: 3, title: 'Middle', createdAt: at(2026, 10, 1) }),
+  ];
+}
+
+test('findings sort newest discovery first', () => {
+  const order = orderFindings(findingFixture()).map((f) => f.id);
+  assert.deepEqual(order, ['f_new', 'f_mid', 'f_old']);
+});
+
+test('numbering starts at #1 on the top row and counts down', () => {
+  const nums = numberFindings(findingFixture());
+  assert.equal(nums.get('f_new'), 1);
+  assert.equal(nums.get('f_mid'), 2);
+  assert.equal(nums.get('f_old'), 3);
+});
+
+test('numbering stays gapless after a delete', () => {
+  const rows = findingFixture().filter((f) => f.id !== 'f_mid');
+  const nums = numberFindings(rows);
+  assert.deepEqual([...nums.values()].sort((a, b) => a - b), [1, 2]);
+  assert.equal(nums.get('f_new'), 1);
+  assert.equal(nums.get('f_old'), 2);
+});
+
+test('a back-dated finding lands in date order, not at the end', () => {
+  const rows = [...findingFixture(),
+    models.makeFinding({ id: 'f_back', ref: 4, title: 'Back-dated', createdAt: at(2026, 10, 10) })];
+  assert.deepEqual(orderFindings(rows).map((f) => f.id), ['f_new', 'f_back', 'f_mid', 'f_old']);
+  assert.equal(numberFindings(rows).get('f_back'), 2);
+});
+
+test('same-day findings keep a deterministic order across renders', () => {
+  const rows = [
+    models.makeFinding({ id: 'a', ref: 1, createdAt: at(2026, 10, 5) }),
+    models.makeFinding({ id: 'b', ref: 2, createdAt: at(2026, 10, 5) }),
+    models.makeFinding({ id: 'c', ref: 3, createdAt: at(2026, 10, 5) }),
+  ];
+  const first = orderFindings(rows).map((f) => f.id);
+  const again = orderFindings([...rows].reverse()).map((f) => f.id);
+  assert.deepEqual(first, again, 'order must not depend on input order');
+  assert.deepEqual(first, ['c', 'b', 'a'], 'newest ref first within a day');
+});
+
+test('ordering does not mutate the array it is given', () => {
+  const rows = findingFixture();
+  const before = rows.map((f) => f.id);
+  orderFindings(rows);
+  assert.deepEqual(rows.map((f) => f.id), before);
+});
+
+/* ================================================== CUSTOM VULN TYPES === */
+
+test('defaults are offered and match the agreed list', () => {
+  assert.ok(models.VULN_TYPES.includes('XSS'));
+  assert.ok(models.VULN_TYPES.includes('IDOR'));
+  assert.ok(models.VULN_TYPES.includes('Access Control'));
+  assert.equal(models.VULN_TYPES.length, 14);
+});
+
+test('custom types are suggested after the defaults', () => {
+  const opts = vulnTypeOptions({ customVulnTypes: ['GraphQL Batching', 'Prototype Pollution'] });
+  assert.ok(opts.includes('GraphQL Batching'));
+  assert.ok(opts.indexOf('XSS') < opts.indexOf('GraphQL Batching'));
+});
+
+test('a custom type matching a default is not duplicated', () => {
+  const opts = vulnTypeOptions({ customVulnTypes: ['xss', 'IDOR'] });
+  assert.equal(opts.filter((t) => t.toLowerCase() === 'xss').length, 1);
+  assert.equal(opts.filter((t) => t.toLowerCase() === 'idor').length, 1);
+});
+
+test('missing or malformed custom types degrade to the defaults', () => {
+  assert.deepEqual(vulnTypeOptions({}), models.VULN_TYPES);
+  assert.deepEqual(vulnTypeOptions({ customVulnTypes: null }), models.VULN_TYPES);
+  assert.deepEqual(vulnTypeOptions(undefined), models.VULN_TYPES);
+});
+
+/* ================================================ PENDING PROGRAM ====== */
+
+test('"Pending Program" exists with its own badge colour', () => {
+  const s = models.STATUS_BY_ID.pending;
+  assert.ok(s, 'status must exist');
+  assert.equal(s.label, 'Pending Program');
+  assert.match(s.color, /^#[0-9a-f]{6}$/i);
+  const colors = models.FINDING_STATUSES.map((x) => x.color.toLowerCase());
+  assert.equal(new Set(colors).size, colors.length, 'every status colour is distinct');
+});
+
+test('pending counts as submitted but not yet accepted or rejected', () => {
+  assert.ok(models.REPORTED_STATUSES.includes('pending'));
+  assert.ok(!models.ACCEPTED_STATUSES.includes('pending'));
+  assert.ok(!models.REJECTED_STATUSES.includes('pending'));
+});
+
+test('a pending finding counts as reported and leaves signal rate undecided', () => {
+  const f = models.makeFinding({
+    status: 'pending',
+    createdAt: at(2026, 10, 1),
+    statusTimestamps: { new: at(2026, 10, 1), pending: at(2026, 10, 3) },
+  });
+  const { from, to } = { from: at(2026, 10, 1) - 1, to: at(2026, 11, 1) };
+  const s = analytics.summarize({ findings: [f], from, to });
+  assert.equal(s.reports, 1, 'pending means it was submitted');
+  assert.equal(s.resolved, 0, 'no verdict yet');
+  assert.equal(s.signalRate, null);
+});
+
+test('existing findings keep their status when the new one is added', () => {
+  for (const id of ['new', 'testing', 'confirmed', 'reported', 'triaged', 'paid',
+    'duplicate', 'informative', 'rejected', 'closed']) {
+    assert.ok(models.STATUS_BY_ID[id], `${id} must still exist`);
+  }
+});
+
+/* ============================================================== GOALS === */
+
+const goalSessions = [
+  models.makeSession({ programId: 'pA', startTime: at(2026, 10, 1), endTime: at(2026, 10, 1) + 10 * 3600000 }),
+  models.makeSession({ programId: 'pA', startTime: at(2026, 10, 2), endTime: at(2026, 10, 2) + 5 * 3600000 }),
+  models.makeSession({ programId: 'pB', startTime: at(2026, 10, 3), endTime: at(2026, 10, 3) + 2 * 3600000 }),
+  models.makeSession({ programId: 'pA', startTime: at(2026, 9, 28), endTime: at(2026, 9, 28) + 9 * 3600000 }),
+];
+const goalFindings = [
+  models.makeFinding({ programId: 'pA', status: 'paid', bounty: 1200, createdAt: at(2026, 10, 2), paidAt: at(2026, 10, 2) }),
+  models.makeFinding({ programId: 'pB', status: 'paid', bounty: 500, createdAt: at(2026, 10, 4), paidAt: at(2026, 10, 4) }),
+  models.makeFinding({ programId: 'pA', status: 'reported', bounty: 9999, createdAt: at(2026, 10, 5) }),
+  models.makeFinding({ programId: 'pA', status: 'paid', bounty: 700, createdAt: at(2026, 9, 20), paidAt: at(2026, 9, 20) }),
+];
+const now = at(2026, 10, 10, 12);
+const goal = (o) => models.makeGoal({ month: '2026-10', ...o });
+
+test('time goal across all hunting counts only this month', () => {
+  const p = analytics.goalProgress(goal({ type: 'time', target: 100 }), goalSessions, goalFindings, now);
+  assert.equal(p.done, 17, 'September session excluded');
+  assert.equal(p.remaining, 83);
+  assert.equal(p.target, 100);
+});
+
+test('time goal scoped to one target counts only that target', () => {
+  const p = analytics.goalProgress(goal({ type: 'time', target: 60, programId: 'pA' }), goalSessions, goalFindings, now);
+  assert.equal(p.done, 15);
+  assert.equal(p.remaining, 45);
+});
+
+test('financial goal counts only bounties PAID in the month', () => {
+  const p = analytics.goalProgress(goal({ type: 'money', target: 2000 }), goalSessions, goalFindings, now);
+  assert.equal(p.done, 1700, 'reported-but-unpaid and last month excluded');
+});
+
+test('financial goal scoped to one target', () => {
+  const p = analytics.goalProgress(goal({ type: 'money', target: 1000, programId: 'pA' }), goalSessions, goalFindings, now);
+  assert.equal(p.done, 1200);
+  assert.equal(p.remaining, 0);
+  assert.ok(p.complete);
+});
+
+test('a met goal reports complete and clamps the bar at 100%', () => {
+  const p = analytics.goalProgress(goal({ type: 'time', target: 10, programId: 'pA' }), goalSessions, goalFindings, now);
+  assert.ok(p.done > p.target);
+  assert.ok(p.ratio > 1);
+  assert.equal(p.pct, 1, 'bar never overflows');
+  assert.equal(p.remaining, 0);
+  assert.equal(p.pace, null, 'nothing left to pace');
+});
+
+test('days left and required pace follow the deadline', () => {
+  const withDeadline = analytics.goalProgress(
+    goal({ type: 'time', target: 100, deadline: '2026-10-15' }), goalSessions, goalFindings, now);
+  assert.equal(withDeadline.daysLeft, 6, 'Oct 10..15 inclusive');
+  assert.equal(Number(withDeadline.pace.toFixed(2)), Number((83 / 6).toFixed(2)));
+
+  const noDeadline = analytics.goalProgress(goal({ type: 'time', target: 100 }), goalSessions, goalFindings, now);
+  assert.equal(noDeadline.daysLeft, 22, 'falls back to end of month');
+});
+
+test('a passed deadline leaves no days and no pace', () => {
+  const p = analytics.goalProgress(
+    goal({ type: 'time', target: 100, deadline: '2026-10-05' }), goalSessions, goalFindings, now);
+  assert.equal(p.daysLeft, 0);
+  assert.equal(p.pace, null);
+  assert.ok(!p.complete);
+});
+
+test('a deadline outside its month is clamped to the month', () => {
+  const p = analytics.goalProgress(
+    goal({ type: 'time', target: 100, deadline: '2026-12-31' }), goalSessions, goalFindings, now);
+  assert.equal(p.daysLeft, 22, 'cannot run past the month it belongs to');
+});
+
+test('a zero target cannot divide by zero', () => {
+  const p = analytics.goalProgress(goal({ type: 'time', target: 0 }), goalSessions, goalFindings, now);
+  assert.equal(p.ratio, 0);
+  assert.equal(p.pct, 0);
+  assert.ok(!p.complete);
+});
+
+test('goals in another month measure that month', () => {
+  const p = analytics.goalProgress(
+    models.makeGoal({ month: '2026-09', type: 'time', target: 10 }), goalSessions, goalFindings, now);
+  assert.equal(p.done, 9, 'the September session');
+  assert.equal(p.daysLeft, 0, 'the month is over');
+});
+
+test('month helpers handle month length and leap years', () => {
+  assert.equal(analytics.daysInMonth('2026-02'), 28);
+  assert.equal(analytics.daysInMonth('2024-02'), 29);
+  assert.equal(analytics.daysInMonth('2026-10'), 31);
+  const r = analytics.monthRange('2026-10');
+  assert.equal(new Date(r.from).getDate(), 1);
+  assert.equal(new Date(r.to - 1).getDate(), 31);
+});
+
+test('the chart joins hours against each target\'s time goal', () => {
+  const rows = analytics.monthTimeByProgram('2026-10', goalSessions,
+    [{ id: 'pA', name: 'Acme' }, { id: 'pB', name: 'Globex' }],
+    [goal({ type: 'time', target: 60, programId: 'pA' }),
+      goal({ type: 'money', target: 999, programId: 'pB' })]);
+  const acme = rows.find((r) => r.label === 'Acme');
+  const globex = rows.find((r) => r.label === 'Globex');
+  assert.equal(acme.hours, 15);
+  assert.equal(acme.goal, 60);
+  assert.equal(globex.hours, 2);
+  assert.equal(globex.goal, 0, 'a money goal is not a time goal');
+});
+
+/* ============================================================ PRIVACY === */
+
+test('privacy mode masks money and restores it', () => {
+  ui.setPrivacy(false);
+  const visible = ui.money(1234, 'USD');
+  assert.match(visible, /1,?234/);
+
+  ui.setPrivacy(true);
+  assert.equal(ui.money(1234, 'USD'), ui.MASK);
+  assert.equal(ui.money(0, 'USD'), ui.MASK);
+  assert.equal(ui.money(0.5, 'EUR'), ui.MASK);
+  assert.ok(ui.isPrivate());
+
+  ui.setPrivacy(false);
+  assert.equal(ui.money(1234, 'USD'), visible);
+  assert.ok(!ui.isPrivate());
+});
+
+test('privacy never hides time', () => {
+  ui.setPrivacy(true);
+  // coarseDuration and the time formatters are untouched by privacy mode.
+  assert.equal(ui.coarseDuration(3600000), '1h');
+  assert.equal(ui.num(42), '42');
+  ui.setPrivacy(false);
+});
+
+test('an export can force real amounts through the mask', () => {
+  ui.setPrivacy(true);
+  assert.notEqual(ui.money(500, 'USD', { force: true }), ui.MASK);
+  ui.setPrivacy(false);
+});

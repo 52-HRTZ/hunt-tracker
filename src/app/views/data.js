@@ -15,6 +15,7 @@ import { dailySeries } from '../../lib/analytics.js';
 import { dateKey } from '../../lib/time.js';
 import { CURRENCIES, DEFAULT_ACTIVITIES, newId } from '../../lib/models.js';
 import { saveSettings, wipeAll } from '../../lib/db.js';
+import { bindDraftForm, clearAllDrafts, listDrafts } from '../../lib/drafts.js';
 
 export function renderData(root, ctx) {
   const { programs, sessions, findings, history, settings, reload } = ctx;
@@ -137,6 +138,11 @@ export function renderData(root, ctx) {
   }
 
   const newActivityInput = el('input', { type: 'text', placeholder: 'e.g. Automation', maxlength: '30' });
+  const activityDraft = bindDraftForm({
+    formId: 'settings:newActivity',
+    fields: { label: newActivityInput },
+  });
+  activityDraft.restore();
   async function addActivity() {
     const label = newActivityInput.value.trim();
     if (!label) return;
@@ -150,6 +156,7 @@ export function renderData(root, ctx) {
       const color = palette[settings.activities.length % palette.length];
       await saveSettings({ activities: [...settings.activities, { id, label, color, archived: false }] });
       newActivityInput.value = '';
+      await activityDraft.clear();
       await reload();
       toast(`${label} added`);
     } catch (err) {
@@ -221,6 +228,40 @@ export function renderData(root, ctx) {
     el('label', {}, label), control,
     hint ? el('div', { class: 'dim', style: { marginTop: '4px', fontSize: '11.5px' } }, hint) : null);
 
+  /* ----------------------------------------------------------- drafts -- */
+
+  const draftCount = el('span', { class: 'dim', style: { fontSize: '12px' } }, 'Checking…');
+  listDrafts()
+    .then((rows) => {
+      const n = Object.keys(rows).length;
+      draftCount.textContent = n
+        ? `${n} unsaved draft${n === 1 ? '' : 's'} stored`
+        : 'No unsaved drafts';
+    })
+    .catch(() => { draftCount.textContent = 'Could not read drafts'; });
+
+  const draftsPanel = sectionCard('Unsaved Drafts',
+    el('div', {},
+      el('p', { class: 'dim para' },
+        'Every form saves what you type as you go, so closing the popup never loses it. '
+        + 'Drafts clear themselves when you save the form.'),
+      el('div', { class: 'btn-row' },
+        draftCount,
+        el('span', { style: { flex: '1' } }),
+        el('button', {
+          class: 'btn-sm',
+          onClick: async () => {
+            if (!confirm('Discard every stored form draft?')) return;
+            try {
+              const n = await clearAllDrafts();
+              draftCount.textContent = 'No unsaved drafts';
+              toast(n ? `Cleared ${n} draft${n === 1 ? '' : 's'}` : 'No drafts to clear');
+            } catch (err) {
+              reportError(err, 'clearing drafts');
+            }
+          },
+        }, 'Discard all drafts'))));
+
   const settingsPanel = sectionCard('Settings',
     el('div', { class: 'editor-form' },
       el('div', { class: 'field-row' },
@@ -239,6 +280,7 @@ export function renderData(root, ctx) {
       el('div', {}, el('h2', {}, 'Data'),
         el('div', { class: 'dim' }, 'Backups, categories and preferences — all local'))),
     el('div', { class: 'grid-2' }, exportPanel, activitiesPanel),
+    draftsPanel,
     settingsPanel,
   );
 }

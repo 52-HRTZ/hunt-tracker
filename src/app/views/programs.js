@@ -11,6 +11,7 @@ import { PLATFORMS } from '../../lib/models.js';
 import { formatDuration, dateKey } from '../../lib/time.js';
 import { byProgram } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
+import { bindDraftForm } from '../../lib/drafts.js';
 
 const ui = { editingId: null, creating: false };
 
@@ -84,6 +85,24 @@ function renderEditor(program, ctx) {
 
   const close = () => { ui.editingId = null; ui.creating = false; ctx.rerender(); };
 
+  const draft = bindDraftForm({
+    formId: isNew ? 'program:new' : `program:${program.id}`,
+    fields: {
+      name: nameInput, url: urlInput, platform: platformSelect,
+      active: activeSelect, notes: notesInput,
+    },
+  });
+  draft.restore().then((restored) => {
+    if (restored) toast('Restored your unsaved draft');
+  });
+
+  async function discard() {
+    if (!confirm('Discard this draft?')) return;
+    await draft.clear();
+    toast('Draft discarded');
+    close();
+  }
+
   async function save() {
     try {
       await repo.saveProgram({
@@ -94,6 +113,7 @@ function renderEditor(program, ctx) {
         active: activeSelect.value === 'true',
         notes: notesInput.value,
       });
+      await draft.clear();
       toast(isNew ? 'Program created' : 'Program updated');
       ui.creating = false;
       ui.editingId = null;
@@ -107,6 +127,7 @@ function renderEditor(program, ctx) {
     if (!confirm(`Delete "${program.name}"?`)) return;
     try {
       await repo.deleteProgram(program.id);
+      await draft.clear();
       toast('Program deleted');
       close();
       await reload();
@@ -145,6 +166,7 @@ function renderEditor(program, ctx) {
         el('div', { class: 'editor-actions' },
           program ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
           el('span', { style: { flex: '1' } }),
+          el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),
           el('button', { class: 'btn-sm', onClick: close }, 'Cancel'),
           el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create program' : 'Save')))));
 }

@@ -13,7 +13,7 @@
 import { DEFAULT_SETTINGS, SCHEMA_VERSION, makeHistoryEntry } from './models.js';
 
 const DB_NAME = 'bug-hunt-tracker';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const STORE = {
   PROGRAMS: 'programs',
@@ -66,6 +66,30 @@ export function openDB() {
         goals.createIndex('metric',    'metric',    { unique: false });
         goals.createIndex('programId', 'programId', { unique: false });
         goals.createIndex('active',    'active',    { unique: false });
+      }
+      if (from < 3) {
+        // The goals feature was rebuilt around calendar months, so the old
+        // metric/period rows cannot be mapped onto the new shape. They are
+        // archived into meta rather than dropped: nothing a user entered is
+        // destroyed by an upgrade, and the archive travels in the JSON backup.
+        const upgradeTx = event.target.transaction;
+        const goalsStore = upgradeTx.objectStore(STORE.GOALS);
+        const metaStore = upgradeTx.objectStore(STORE.META);
+        const legacy = goalsStore.getAll();
+        legacy.onsuccess = () => {
+          const rows = legacy.result ?? [];
+          if (rows.length) {
+            metaStore.put({ key: 'legacyGoalsArchive', value: { archivedAt: Date.now(), rows } });
+          }
+          goalsStore.clear();
+        };
+        // Index the new shape; the old period/metric indexes no longer apply.
+        if (!goalsStore.indexNames.contains('month')) {
+          goalsStore.createIndex('month', 'month', { unique: false });
+        }
+        if (!goalsStore.indexNames.contains('type')) {
+          goalsStore.createIndex('type', 'type', { unique: false });
+        }
       }
       // Future migrations append `if (from < N) { ... }` blocks here.
     };
