@@ -66,7 +66,7 @@ export function renderAnalytics(root, ctx) {
         value: hoursOf(d.focusedMs),
         highlight: d.key === dateKey(),
       })),
-      { format: (v) => durationText(v * 3600000), color: 'var(--accent)' },
+      { format: (v) => durationText(v * 3600000), color: 'var(--chart)' },
     ));
 
   const findingsChart = sectionCard('Findings Over Time',
@@ -109,7 +109,7 @@ export function renderAnalytics(root, ctx) {
   const typePanel = sectionCard('Findings by Type',
     barList(typeRows.map((r) => ({
       ...r,
-      color: 'var(--warn)',
+      color: 'var(--study)',
       note: r.bounty && !hides('amounts') ? money(r.bounty, currency, { compact: true }) : null,
     })), { format: (v) => num(v), emptyText: 'No findings in this period' }));
 

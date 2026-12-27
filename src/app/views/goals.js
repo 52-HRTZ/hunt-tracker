@@ -30,7 +30,7 @@ const STATES = {
   ahead: { label: 'ahead', color: 'var(--go-hi)' },
   on: { label: 'On track', color: 'var(--info)' },
   behind: { label: 'behind', color: 'var(--warn)' },
-  missed: { label: 'Missed', color: '#f87171' },
+  missed: { label: 'Missed', color: 'var(--bad)' },
   upcoming: { label: 'Not started', color: 'var(--text-mute)' },
 };
 
@@ -123,7 +123,7 @@ export function goalCard(goal, ctx) {
   }
 
   return el('div', { class: 'goal-row' },
-    progressRing(p, p.state === 'on' || p.state === 'behind' ? 'var(--accent)' : state.color, masked),
+    progressRing(p, p.state === 'on' || p.state === 'behind' ? 'var(--chart)' : state.color, masked),
     el('div', { class: 'goal-info' },
       el('div', { class: 'goal-row-head' },
         el('span', { class: 'goal-title truncate' }, type?.title ?? goal.type),
@@ -233,7 +233,7 @@ export function renderGoals(root, ctx) {
 function todayPanel(ctx) {
   if (hides('hours')) return null; // the bars would show how far along the day is
   const share = todayShare(ctx.goals, ctx.sessions);
-  const items = [['time', 'hunting', 'var(--accent)'], ['study', 'studying', 'var(--warn)']]
+  const items = [['time', 'hunting', 'var(--chart)'], ['study', 'studying', 'var(--study)']]
     .filter(([type]) => share[type]);
   if (!items.length && !share.unrealistic) return null;
 
@@ -251,7 +251,7 @@ function todayPanel(ctx) {
           el('strong', { class: `today-left${finished ? ' tone-go' : ''}` }, finished ? '✓ Done' : hours(left)),
           el('span', { class: 'dim' }, finished ? ` ${verb}` : ` ${verb} to go`)),
         el('div', { class: 'bar-track' }, el('div', {
-          class: 'bar-fill', style: { width: `${Math.min(100, (done / need) * 100)}%`, background: finished ? 'var(--go)' : color },
+          class: 'bar-fill', style: { width: `${Math.min(100, (done / need) * 100)}%`, background: finished ? 'var(--go-hi)' : color },
         })),
         el('div', { class: 'dim today-detail' }, `${hours(done)} of ${hours(need)}`));
     }));

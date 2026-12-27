@@ -25,5 +25,5 @@
     "type": "module"
   },
   "options_page": "src/app/app.html",
-  "minimum_chrome_version": "102"
+  "minimum_chrome_version": "111"
 }

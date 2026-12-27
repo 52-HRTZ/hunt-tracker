@@ -8,6 +8,7 @@
  */
 
 import { dateKey } from './time.js';
+import { DEFAULT_THEME } from './theme.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -23,16 +24,19 @@ export const DEFAULT_ACTIVITIES = [
   { id: 'study', label: 'Study', color: '#fbbf24', archived: false },
 ];
 
-/** What can happen to a report, as HackerOne names it. The first is the default. */
+/**
+ * What can happen to a report, as HackerOne names it. The first is the default.
+ * The colours of these and of the severities belong to the theme.
+ */
 export const FINDING_STATUSES = [
-  { id: 'reported', label: 'Reported', color: '#818cf8' },
-  { id: 'triaged', label: 'Triaged', color: '#fbbf24' },
-  { id: 'duplicate', label: 'Duplicate', color: '#d6a274' },
-  { id: 'informative', label: 'Informative', color: '#8b99ad' },
-  { id: 'needs-info', label: 'Needs more info', color: '#38bdf8' },
-  { id: 'na', label: 'N/A', color: '#f87171' },
-  { id: 'spam', label: 'Spam', color: '#e879f9' },
-  { id: 'paid', label: 'Paid', color: '#34d399' },
+  { id: 'reported', label: 'Reported', color: 'var(--st-reported)' },
+  { id: 'triaged', label: 'Triaged', color: 'var(--st-triaged)' },
+  { id: 'duplicate', label: 'Duplicate', color: 'var(--st-duplicate)' },
+  { id: 'informative', label: 'Informative', color: 'var(--st-informative)' },
+  { id: 'needs-info', label: 'Needs more info', color: 'var(--st-needs-info)' },
+  { id: 'na', label: 'N/A', color: 'var(--st-na)' },
+  { id: 'spam', label: 'Spam', color: 'var(--st-spam)' },
+  { id: 'paid', label: 'Paid', color: 'var(--st-paid)' },
 ];
 
 /**
@@ -46,7 +50,7 @@ export const OLD_STATUSES = [
   { id: 'confirmed', label: 'Confirmed', color: '#38bdf8' },
   { id: 'pending', label: 'Pending Program', color: '#2dd4bf' },
   { id: 'rejected', label: 'Rejected', color: '#f87171' },
-  { id: 'closed', label: 'Closed', color: '#7c8aa0' },
+  { id: 'closed', label: 'Closed', color: '#9aa6ba' },
 ];
 
 export const STATUS_BY_ID = Object.fromEntries([...FINDING_STATUSES, ...OLD_STATUSES].map((s) => [s.id, s]));
@@ -61,11 +65,11 @@ export const ACCEPTED_STATUSES = ['triaged', 'paid', 'closed'];
 export const REJECTED_STATUSES = ['duplicate', 'informative', 'na', 'spam', 'rejected'];
 
 export const SEVERITIES = [
-  { id: 'critical', label: 'Critical', color: '#f43f5e', weight: 4 },
-  { id: 'high', label: 'High', color: '#fb923c', weight: 3 },
-  { id: 'medium', label: 'Medium', color: '#fbbf24', weight: 2 },
-  { id: 'low', label: 'Low', color: '#38bdf8', weight: 1 },
-  { id: 'info', label: 'Informational', color: '#94a3b8', weight: 0 },
+  { id: 'critical', label: 'Critical', color: 'var(--sev-critical)', weight: 4 },
+  { id: 'high', label: 'High', color: 'var(--sev-high)', weight: 3 },
+  { id: 'medium', label: 'Medium', color: 'var(--sev-medium)', weight: 2 },
+  { id: 'low', label: 'Low', color: 'var(--sev-low)', weight: 1 },
+  { id: 'info', label: 'Informational', color: 'var(--sev-info)', weight: 0 },
 ];
 
 export const SEVERITY_BY_ID = Object.fromEntries(SEVERITIES.map((s) => [s.id, s]));
@@ -245,4 +249,7 @@ export const DEFAULT_SETTINGS = {
   // Per default currency: what one unit of another currency is worth in it,
   // e.g. { USD: { EUR: 1.1 } }. Typed by the user; nothing is ever fetched.
   exchangeRates: {},
+  // How the app looks, and the looks saved under a name. See theme.js.
+  theme: DEFAULT_THEME,
+  savedThemes: [],
 };

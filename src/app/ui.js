@@ -350,7 +350,7 @@ export function barList(rows, { format = (v) => v, colorOf = null, emptyText = '
           class: 'bar-fill',
           style: {
             width: `${Math.max(row.value > 0 ? 2 : 0, (row.value / max) * 100)}%`,
-            background: (colorOf?.(row) ?? row.color ?? 'var(--accent)'),
+            background: (colorOf?.(row) ?? row.color ?? 'var(--chart)'),
           },
         })),
       el('div', { class: 'bar-value mono' }, format(row.value, row)),
@@ -362,7 +362,7 @@ export function barList(rows, { format = (v) => v, colorOf = null, emptyText = '
  * <title> for hover — enough for "which day did I actually work?".
  */
 export function columnChart(points, {
-  height = 132, format = (v) => String(v), color = 'var(--accent)', emptyText = 'No data in this period',
+  height = 132, format = (v) => String(v), color = 'var(--chart)', emptyText = 'No data in this period',
 } = {}) {
   if (!points.length) return el('div', { class: 'empty' }, emptyText);
   const max = Math.max(...points.map((p) => p.value), 0);

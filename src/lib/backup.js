@@ -79,7 +79,11 @@ export async function restoreBackup(payload) {
   // database cannot mint a #23 that collides with an existing #23.
   const maxRef = data.findings.reduce((m, f) => Math.max(m, f.ref | 0), 0);
   const meta = [{ key: 'findingRefCounter', value: Math.max(maxRef, data.findingRefCounter | 0) }];
-  if (data.settings) meta.push({ key: 'settings', value: { ...DEFAULT_SETTINGS, ...data.settings } });
+  if (data.settings) {
+    // A file from before themes says nothing about them, so the look stays.
+    const { theme, savedThemes } = await db.getSettings();
+    meta.push({ key: 'settings', value: { ...DEFAULT_SETTINGS, theme, savedThemes, ...data.settings } });
+  }
 
   await db.replaceAll({
     [db.STORE.PROGRAMS]: data.programs,

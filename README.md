@@ -44,6 +44,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | See a day's sessions | Dashboard → Sessions |
 | Every breakdown | Analytics |
 | Hide everything, or only what you pick: amounts, names, hours, bug types, study topics, platforms (everything is hidden at each Chrome start by default) | the eye button and the ▾ next to it, in the popup too |
+| Change the look: glass style, ready themes, any single colour, themes saved under a name | Theme (the popup follows it) |
 | Settings, activities, backup and CSV | ⚙ at the top of every page |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a
@@ -61,7 +62,7 @@ code change, not a migration.
 | `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, topic, createdAt` |
 | `Finding` | `id, ref, title, type, programId, severity, status, bounty, currency, notes, url, createdAt, updatedAt, statusTimestamps, paidAt` |
 | `FindingHistory` | `id, findingId, timestamp, field, oldValue, newValue` |
-| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs, exchangeRates` |
+| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs, exchangeRates, theme, savedThemes` |
 
 `statusTimestamps` records the first time a finding entered each status. That
 single denormalised field is what makes time-to-report, time-to-triage,
@@ -152,11 +153,12 @@ src/lib/db.js                 IndexedDB access + transactional writes
 src/lib/store.js              chrome.storage: running timer, last-used picks
 src/lib/repo.js               domain operations (the UI's only data API)
 src/lib/analytics.js          pure aggregation engine
+src/lib/theme.js              ready themes, mixing, levels, readability
 src/lib/backup.js             JSON/CSV export, JSON import
 src/lib/autobackup.js         the weekly backup file and its reminder
 src/background/service-worker.js   badge only; not the timekeeper
 src/popup/                    the START/STOP hot path
-src/app/                      dashboard, study, findings, programs, goals, year, analytics, settings
+src/app/                      dashboard, study, findings, programs, goals, year, analytics, theme, settings
 ```
 
 ## Limitations (V1)

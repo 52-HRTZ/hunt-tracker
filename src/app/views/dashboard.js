@@ -64,7 +64,7 @@ export function renderDashboard(root, ctx) {
         value: hoursOf(d.focusedMs),
         highlight: d.key === dateKey(),
       })),
-      { format: (v) => durationText(v * 3600000), color: 'var(--accent)' },
+      { format: (v) => durationText(v * 3600000), color: 'var(--chart)' },
     )),
     monthGoals.length
       ? sectionCard(`Goals · ${formatMonthLong(month)}`,

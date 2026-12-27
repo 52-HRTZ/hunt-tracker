@@ -406,7 +406,8 @@ await check('a finding with an old status keeps it, and can be filtered, until c
   assert(await page.$('.status-row .is-on:text-is("Pending Program")'), 'saving changed the status');
   await page.click('.status-row .segment:text-is("Triaged")');
   await page.waitForSelector('.status-row .is-on:text-is("Triaged")');
-  assert(!(await page.$('.status-row .segment:text-is("Pending Program")')), 'the old status must be gone');
+  // The button lights up at once; the old one goes when the save has redrawn the form.
+  await page.waitForSelector('.status-row .segment:text-is("Pending Program")', { state: 'detached', timeout: 5000 });
   await page.keyboard.press('Escape');
   await page.waitForSelector('.modal', { state: 'detached' });
   const options = await page.$$eval('.filter-select >> nth=0', (ns) => [...ns[0].options].map((o) => o.value));
@@ -601,7 +602,8 @@ await check('popup: no white rim — the root element is themed', async () => {
   const pale = (c) => /rgba?\(\s*(2[0-4][0-9]|25[0-5])/.test(c);
   assert(!pale(r.htmlBg), `html background is pale: ${r.htmlBg}`);
   assert(!pale(r.bodyBg), `body background is pale: ${r.bodyBg}`);
-  assert(r.htmlBg === r.bodyBg, `root and body must match (${r.htmlBg} vs ${r.bodyBg})`);
+  // The root carries the picture. A body with its own colour would cover it.
+  assert(r.htmlBg !== 'rgba(0, 0, 0, 0)' && r.bodyBg === 'rgba(0, 0, 0, 0)', `root ${r.htmlBg}, body ${r.bodyBg}`);
   assert(r.htmlMargin === '0px0px' && r.bodyMargin === '0px0px', 'html/body must have no margin');
   assert(r.bodyPadding === '0px0px', 'body must have no padding');
   assert(!r.overflowsX && !r.overflowsY, 'nothing may be wider than the popup');
@@ -1718,6 +1720,101 @@ await check('the weekly backup saves a file once it is due', async () => {
   assert(state.lastKind === 'auto' && !state.error && state.lastAt > Date.now() - 20000, JSON.stringify(state));
 });
 
+/* ---------------------------------------------------------------- theme -- */
+
+const cssVar = (p, name) => p.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+const storedTheme = () => page.evaluate(async () => (await (await import('./../lib/db.js')).getSettings()).theme);
+const setInput = (sel, value) => page.$eval(sel, (n, v) => {
+  n.value = v;
+  n.dispatchEvent(new Event('input', { bubbles: true }));
+  n.dispatchEvent(new Event('change', { bubbles: true }));
+}, value);
+
+await check('theme: a glass style, a ready theme and a mix all show at once and are kept', async () => {
+  await page.goto(appUrl('#theme'));
+  await page.waitForSelector('.theme-page');
+  assert(await cssVar(page, '--bg') === '#1b1d21', 'the default must be Graphite');
+  await page.click('[data-k="glass-liquid"]');
+  assert(await page.evaluate(() => document.documentElement.dataset.glass) === 'liquid', 'glass style not applied');
+  await page.click('[data-k="preset-ocean"]');
+  assert(await cssVar(page, '--accent') === '#5ec2ff', 'ready theme not applied');
+  await page.click('[data-k="part-charts"]');
+  await page.selectOption('[data-k="part-charts-from"]', 'sunset');
+  await setInput('[data-k="color-study"]', '#12e0a0');
+  assert(await cssVar(page, '--study') === '#12e0a0' && await cssVar(page, '--chart') === '#ffa033', 'mix not applied');
+  await page.waitForTimeout(150);
+  const kept = await storedTheme();
+  assert(kept.parts.charts.from === 'sunset' && kept.parts.charts.colors.study === '#12e0a0' && kept.parts.text.from === 'ocean', JSON.stringify(kept));
+
+  // Switching the glass of a mix keeps its colours.
+  await page.click('[data-k="glass-mac"]');
+  assert(await cssVar(page, '--study') === '#12e0a0', 'the mix was lost with the glass style');
+  await page.click('[data-k="undo"]');
+  await page.waitForTimeout(150);
+  await page.reload();
+  await page.waitForSelector('.theme-page');
+  assert(await page.evaluate(() => document.documentElement.dataset.glass) === 'liquid', 'undo was not saved');
+});
+
+await check('theme: the popup wears it from its first paint', async () => {
+  // Without the page's own script, only the boot copy can have painted this.
+  const first = await session.ctx.newPage();
+  await first.route('**/popup.js', (r) => r.fulfill({ contentType: 'text/javascript', body: '' }));
+  await first.goto(popupUrl());
+  assert(await cssVar(first, '--study') === '#12e0a0', 'the first paint is the default theme');
+  await first.close();
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-theme');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  assert(await cssVar(pop, '--accent') === '#5ec2ff', 'popup not themed');
+  await pop.close();
+});
+
+await check('theme: a hard to read colour is flagged and one click fixes it', async () => {
+  await page.click('[data-k="part-money"]');
+  await setInput('[data-k="color-money"]', '#0a4a28');
+  await page.waitForSelector('.theme-warning');
+  await page.click('[data-k="fix-money"]');
+  await page.waitForSelector('.theme-warning', { state: 'detached' });
+  assert(await cssVar(page, '--money') !== '#0a4a28', 'colour unchanged');
+});
+
+await check('theme: a mix is saved under a name, travels in a backup and can be deleted', async () => {
+  await page.click('[data-k="save-as"]');
+  await page.fill('[data-k="name"]', 'Night shift');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.theme-own:has-text("Night shift")');
+  const mine = await cssVar(page, '--money');
+  await page.click('[data-k="reset"]');
+  assert(await cssVar(page, '--bg') === '#1b1d21', 'reset did not go back to Graphite');
+  await page.waitForTimeout(150);
+  const after = await page.evaluate(async () => {
+    const B = await import('./../lib/backup.js');
+    const db = await import('./../lib/db.js');
+    const file = JSON.parse(JSON.stringify(await B.buildBackup()));
+    await db.saveSettings({ savedThemes: [] });
+    await B.restoreBackup(file);
+    const back = (await db.getSettings()).savedThemes.map((t) => t.name);
+    // A file from before themes must leave the look alone.
+    delete file.data.settings.theme;
+    delete file.data.settings.savedThemes;
+    await B.restoreBackup(file);
+    const old = (await db.getSettings()).savedThemes.map((t) => t.name);
+    await db.dropUndo();
+    return { back, old };
+  });
+  assert(String(after.back) === 'Night shift' && String(after.old) === 'Night shift', JSON.stringify(after));
+  await page.reload();
+  await page.click('.theme-own .theme-tile');
+  assert(await cssVar(page, '--money') === mine, 'the saved theme came back different');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.theme-delete');
+  await page.waitForSelector('.theme-own', { state: 'detached' });
+  await page.click('[data-k="reset"]');
+  await page.waitForTimeout(150);
+});
+
 /* ------------------------------------------------------------ integrity -- */
 
 await check('every view still renders', async () => {
@@ -1730,6 +1827,7 @@ await check('every view still renders', async () => {
     ['#findings', '.finding-row', 'Findings'],
     ['#programs', '.program-card', 'Programs'],
     ['#goals', '.view-head', 'Goals'],
+    ['#theme', '.theme-preview', 'Theme'],
     ['#settings', '.settings-block', 'Settings'],
     ['#data', '.settings-block', 'Data (old link)'],
   ]) {

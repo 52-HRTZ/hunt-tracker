@@ -503,17 +503,17 @@ test('the root element carries the dark background, not just body', () => {
   // Chrome paints the popup window from <html>; a background on <body> alone
   // leaves a white rim around the edges.
   const htmlRule = /(^|\})\s*html\s*\{[^}]*\}/m.exec(baseCss)?.[0] ?? '';
-  assert.match(htmlRule, /background:\s*var\(--bg\)/, 'base.css html needs the themed background');
+  assert.match(htmlRule, /background:[^;]*var\(--bg\);/, 'base.css html needs the themed background');
   assert.match(htmlRule, /margin:\s*0/, 'html needs margin: 0');
   assert.match(htmlRule, /padding:\s*0/, 'html needs padding: 0');
 
   const bodyRule = /(^|\})\s*body\s*\{[^}]*\}/m.exec(baseCss)?.[0] ?? '';
-  assert.match(bodyRule, /background:\s*var\(--bg\)/);
+  assert.match(bodyRule, /background:\s*transparent/, 'a body colour would cover the picture on <html>');
   assert.match(bodyRule, /margin:\s*0/);
   assert.match(bodyRule, /padding:\s*0/);
 
-  // And the popup pins its own root too.
-  assert.match(popupCss, /html\s*\{[^}]*background:\s*var\(--bg\)/);
+  // The popup paints its own smaller picture, over the same colour.
+  assert.match(popupCss, /:root:root\s*\{[^}]*background:[^;]*var\(--bg\);/);
 });
 
 test('the combobox menu is positioned in the viewport so a popup cannot clip it', () => {

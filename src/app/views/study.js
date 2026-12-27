@@ -103,7 +103,7 @@ export function renderStudy(root, ctx) {
     sectionCard('Study in Review', facts.length ? factGrid(facts) : nothing()),
     el('div', { class: 'grid-2' },
       sectionCard('Time by Topic', review.topics.length
-        ? hides('hours') ? hiddenNote() : barList(maskLabels(review.topics, 'topics', 'Topic').map((r) => ({ ...r, color: 'var(--warn)' })), { format: (v) => durationText(v) })
+        ? hides('hours') ? hiddenNote() : barList(maskLabels(review.topics, 'topics', 'Topic').map((r) => ({ ...r, color: 'var(--study)' })), { format: (v) => durationText(v) })
         : nothing()),
       sectionCard('Month by Month', table(
         ['Month', { label: 'Studied', align: 'right' }, { label: 'Sessions', align: 'right' }],

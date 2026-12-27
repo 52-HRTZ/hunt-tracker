@@ -14,6 +14,7 @@ import {
 } from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
+import { applyTheme } from '../lib/theme.js';
 import {
   SEVERITIES, VULN_TYPES, PLATFORMS, STUDY_ACTIVITY,
 } from '../lib/models.js';
@@ -558,6 +559,7 @@ async function boot() {
       getSettings(), repo.listPrograms(), store.getPrefs(),
     ]);
     state.settings = settings;
+    applyTheme(settings.theme);
     state.programs = programs;
     setProgramAliases(programs);
     state.prefsProgramId = prefs.lastProgramId;
