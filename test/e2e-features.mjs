@@ -121,6 +121,7 @@ await check('popup: a half-typed finding survives closing the popup', async () =
   await pop.waitForSelector('#finding-sheet:not([hidden])');
   await pop.fill('#fs-title', 'Half-typed IDOR in cart');
   await pop.fill('#fs-type', 'GraphQL Batching');
+  await pop.click('#fs-more');
   await pop.fill('#fs-notes', 'endpoint /api/v2/cart');
   await pop.waitForTimeout(500); // past the 300ms debounce
 
@@ -1439,16 +1440,69 @@ await check('Study times a topic and leaves the hunting picks alone', async () =
   assert(after === before, `the popup would now default to ${after}`);
 });
 
-await check('the popup asks for a topic only for Study', async () => {
+await check('the popup switches between Hunt and Study', async () => {
   const pop = await session.ctx.newPage();
   watch(pop, 'popup-topic');
   await pop.goto(popupUrl());
   await pop.waitForSelector('#view-idle:not([hidden])');
-  await pop.selectOption('#activity', 'hunt');
+  await pop.click('#mode-hunt');
   assert(!(await pop.isVisible('#topic')), 'topic shown for Hunt');
-  await pop.selectOption('#activity', 'study');
+  assert(!(await pop.isVisible('#activity-field .segment:text-is("Study")')), 'Study is offered as a kind of hunting');
+  await pop.click('#activity-field .segment:text-is("Recon")');
+  await pop.click('#mode-study');
   assert(await pop.isVisible('#topic'), 'topic missing for Study');
-  await pop.selectOption('#activity', 'hunt');
+  assert(!(await pop.isVisible('#program')) && !(await pop.isVisible('#activity-field')), 'hunting fields shown for Study');
+  await pop.click('#mode-hunt');
+  assert(await pop.inputValue('#activity') === 'recon', 'going back forgot the hunting activity');
+  await pop.close();
+});
+
+await check('the popup continues recent work, switches it and keeps its note', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-recent');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('.recent-start');
+  assert((await pop.$$('.recent-start')).length <= 3, 'too many shortcuts');
+  assert(!(await pop.$('#open-findings')) && !(await pop.$('#open-programs')), 'the bottom links should be gone');
+  await pop.click('.recent-start >> nth=0');
+  await pop.waitForSelector('#view-running:not([hidden])');
+  const running = await pop.evaluate(async () => (await import('../lib/store.js')).getActiveSession());
+
+  await pop.fill('#note', 'checked the login flow');
+  await pop.waitForTimeout(200);
+  await pop.reload(); // the popup closes at any click outside
+  await pop.waitForSelector('#view-running:not([hidden])');
+  await pop.waitForFunction(() => document.getElementById('note').value === 'checked the login flow');
+
+  await pop.click('#switch');
+  await pop.click('#switch-cancel');
+  assert(await pop.isVisible('#view-running'), 'Back should return to the timer');
+  await pop.evaluate(async () => {
+    const store = await import('../lib/store.js');
+    const active = await store.getActiveSession();
+    await store.setActiveSession({ ...active, startTime: active.startTime - 5 * 60_000 });
+  });
+  await pop.click('#switch');
+  await pop.click('#mode-study');
+  await pop.fill('#topic', 'Switch topic');
+  await pop.click('#start');
+  await pop.waitForSelector('#running-label:text-is("STUDYING")');
+  const { saved, active, prefs } = await pop.evaluate(async (id) => {
+    const repo = await import('../lib/repo.js');
+    const store = await import('../lib/store.js');
+    return {
+      saved: (await repo.listSessions()).find((s) => s.id === id),
+      active: await store.getActiveSession(), prefs: await store.getPrefs(),
+    };
+  }, running.id);
+  assert(saved?.note === 'checked the login flow', `the note was not saved: ${JSON.stringify(saved)}`);
+  assert(active.topic === 'Switch topic' && active.programId === null, 'the new session is wrong');
+  assert(await pop.inputValue('#note') === '', 'the old note moved to the new session');
+  assert(running.activity === 'study' || prefs.lastProgramId === running.programId, 'studying forgot the last program');
+  await pop.evaluate(async () => (await import('../lib/repo.js')).cancelSession());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#mode-hunt');
+  await pop.waitForTimeout(200);
   await pop.close();
 });
 

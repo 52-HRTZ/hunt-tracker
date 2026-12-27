@@ -30,6 +30,8 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Action | Where |
 | --- | --- |
 | Start / stop a session | Popup (`Space` also toggles it), or the Dashboard |
+| Go back to recent work in one click | **Continue** at the top of the popup |
+| Change program or activity without stopping, or write a note | **Switch** and the note field in the popup while the timer runs |
 | Fix or add a session by hand | Dashboard → Sessions → click a session, or + Add session |
 | Track study time by topic | Study |
 | Set and follow monthly, quarterly and yearly goals | Goals |

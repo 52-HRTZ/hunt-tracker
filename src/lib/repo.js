@@ -92,7 +92,7 @@ export async function startSession({ programId, activity, topic = '', remember =
  * STOP. Computes the duration, writes the session, and returns a summary for
  * the confirmation line. No form, ever.
  */
-export async function stopSession({ note = '' } = {}) {
+export async function stopSession({ note = null } = {}) {
   const active = await store.getActiveSession();
   if (!active) {
     const err = new Error('No session is running');
@@ -116,7 +116,7 @@ export async function stopSession({ note = '' } = {}) {
     activity: active.activity,
     startTime: active.startTime,
     endTime,
-    note,
+    note: (note ?? await store.getActiveNote(active.id)).trim(),
     topic: active.topic,
   });
   await db.put(db.STORE.SESSIONS, session);
@@ -129,6 +129,12 @@ export async function stopSession({ note = '' } = {}) {
     at: endTime,
   });
   return { discarded: false, session };
+}
+
+/** Save what is running and carry on with something else. */
+export async function switchSession(next) {
+  const stopped = await stopSession();
+  return { stopped, active: await startSession(next) };
 }
 
 /** Abandon the running timer without saving anything. */

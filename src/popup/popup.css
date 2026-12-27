@@ -35,11 +35,32 @@ html {
 }
 .brand-mark { color: var(--accent); font-size: 13px; }
 
-main { padding: 14px 12px 6px; }
+main { padding: 12px 12px 4px; }
 
 .with-side { display: flex; gap: 8px; }
 .with-side select { flex: 1; min-width: 0; }
 .with-side button { flex: 0 0 34px; padding: 0; font-size: 16px; line-height: 1; }
+
+
+.modes {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 13px;
+  background: var(--bg-raised); border: 1px solid var(--line-soft); border-radius: var(--radius);
+}
+.mode { padding: 8px 0; font-weight: 650; color: var(--text-dim); background: transparent; border-color: transparent; }
+#mode-hunt { --tone: var(--accent); }
+#mode-study { --tone: var(--warn); }
+.mode.is-on, .mode.is-on:hover:not(:disabled) {
+  color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, transparent);
+}
+
+.recent { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.recent-start {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 7px 10px; font-size: 12.5px; text-align: left;
+}
+.recent-start > * { max-width: 100%; }
+.recent-activity { font-size: 11px; font-weight: 400; color: var(--text-dim); }
+.recent-start .dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: middle; }
 
 /* ------------------------------------------------------------ big button -- */
 
@@ -85,6 +106,10 @@ main { padding: 14px 12px 6px; }
 .running-context .sep { color: var(--text-mute); margin: 0 6px; font-weight: 400; }
 .running-since { font-size: 11.5px; margin: 3px 0 14px; }
 .discard { width: 100%; margin-top: 8px; font-size: 11.5px; }
+.running-note { margin-bottom: 10px; }
+.running-note.is-masked { -webkit-text-security: disc; }
+.running-actions { display: flex; gap: 8px; margin-top: 8px; }
+.running-actions button { flex: 1; }
 
 /* ---------------------------------------------------------- saved banner -- */
 
@@ -92,12 +117,13 @@ main { padding: 14px 12px 6px; }
   background: rgba(22, 163, 74, 0.1);
   border: 1px solid rgba(34, 197, 94, 0.32);
   border-radius: var(--radius-sm);
-  padding: 9px 11px;
-  margin-bottom: 13px;
-  font-size: 12.5px;
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 11px;
+  margin-bottom: 12px;
+  font-size: 12px;
 }
-.saved-banner .ok { color: #86efac; font-weight: 650; }
-.saved-banner .meta { color: var(--text-dim); font-size: 11.5px; margin-top: 2px; }
+.saved-banner .ok { flex: 0 0 auto; color: #86efac; font-weight: 650; }
+.saved-banner .meta { color: var(--text-dim); font-size: 11.5px; min-width: 0; }
 
 /* ----------------------------------------------------------- inline form -- */
 
@@ -148,7 +174,7 @@ main { padding: 14px 12px 6px; }
 
 .pop-foot {
   display: flex; gap: 8px; align-items: center;
-  padding: 11px 12px 12px;
+  padding: 9px 12px 10px;
 }
 .pop-foot #add-finding { flex: 1; }
 
@@ -171,6 +197,7 @@ main { padding: 14px 12px 6px; }
 }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11px; }
 .sheet-head h3 { font-size: 14px; }
+.sheet-more { display: block; margin: 0 0 11px -8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .sheet-hint { font-size: 11px; margin: 0 0 11px; }
 
 /* In a 340px popup the bottom is where the action buttons live, so a toast

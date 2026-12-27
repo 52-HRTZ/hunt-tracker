@@ -584,6 +584,29 @@ export function knownTopics(sessions) {
   return [...seen.values()];
 }
 
+/**
+ * What was worked on most recently, each combination once, as input for
+ * startSession. Leaves out programs and activities that are no longer in use.
+ */
+export function recentStarts(sessions, { programs, activities, limit = 3 }) {
+  const programIds = new Set(programs.filter((p) => p.active).map((p) => p.id));
+  const activityIds = new Set([STUDY_ACTIVITY, ...activities.filter((a) => !a.archived).map((a) => a.id)]);
+  const seen = new Map();
+  for (const s of [...sessions].sort((a, b) => b.startTime - a.startTime)) {
+    if (seen.size >= limit) break;
+    if (!activityIds.has(s.activity) || (s.programId && !programIds.has(s.programId))) continue;
+    const study = s.activity === STUDY_ACTIVITY;
+    const start = {
+      activity: s.activity,
+      programId: study ? null : (s.programId ?? null),
+      topic: study ? (s.topic ?? '').trim() : '',
+    };
+    const key = JSON.stringify([start.activity, start.programId, start.topic.toLowerCase()]);
+    if (!seen.has(key)) seen.set(key, start);
+  }
+  return [...seen.values()];
+}
+
 /** The study facts for one year. Anything without data is null. */
 export function studyReview(year, sessions) {
   const { from, to } = monthRange(String(year));

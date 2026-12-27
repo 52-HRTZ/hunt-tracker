@@ -127,7 +127,7 @@ select option:checked {
   color: var(--accent);
 }
 
-label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em;
+label, .field-label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em;
   color: var(--text-mute); margin-bottom: 5px; font-weight: 600; }
 
 .field { margin-bottom: 12px; }
@@ -218,6 +218,16 @@ label { display: block; font-size: 11px; text-transform: uppercase; letter-spaci
 .quick-pick { padding: 3px 10px; font-size: 12px; border-radius: 999px; color: var(--text-dim); background: transparent; }
 .quick-pick.is-on, .quick-pick.is-on:hover:not(:disabled) {
   color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
+
+/* A row of buttons in place of a dropdown. */
+.segments { display: flex; gap: 4px; }
+.segment { flex: 1; min-width: 0; padding: 6px 0; font-size: 11px; color: var(--text-dim); background: var(--bg-raised); }
+.segments-wrap { flex-wrap: wrap; }
+.segments-wrap .segment { flex: 0 1 auto; padding: 6px 12px; font-size: 12px; }
+.segment.is-on, .segment.is-on:hover:not(:disabled) {
+  color: var(--tone); border-color: var(--tone); font-weight: 650;
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
 }
 
 /* -------------------------------------------------------- privacy mode -- */

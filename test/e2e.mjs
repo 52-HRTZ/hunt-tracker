@@ -138,7 +138,7 @@ await check('duplicate program names are rejected', async () => {
 
 await check('START creates a running session', async () => {
   await page.selectOption('#program', { label: 'Walmart' });
-  await page.selectOption('#activity', 'hunt');
+  await page.click('#activity-field .segment:text-is("Hunt")');
   await page.click('#start');
   await page.waitForSelector('#view-running:not([hidden])');
   const ctxText = await page.textContent('#running-context');
@@ -192,7 +192,7 @@ await check('STOP saves the session and shows the confirmation, not a form', asy
   assert.match(banner, /Session saved/);
   assert.match(banner, /Hunt/);
   assert.match(banner, /Walmart/);
-  assert.equal(await page.textContent('#start'), 'START AGAIN');
+  assert.match(await page.getAttribute('.recent-start', 'title'), /Walmart · Hunt/);
   // No modal, no form: the idle view is immediately ready for the next START.
   assert.equal(await page.isVisible('#finding-sheet'), false);
 });
@@ -211,8 +211,8 @@ await check('the badge clears when no session is running', async () => {
 });
 
 await check('several sessions on the same day aggregate', async () => {
-  for (const activity of ['recon', 'testing']) {
-    await page.selectOption('#activity', activity);
+  for (const activity of ['Recon', 'Testing']) {
+    await page.click(`#activity-field .segment:text-is("${activity}")`);
     await page.click('#start');
     await page.waitForSelector('#view-running:not([hidden])');
     await page.waitForTimeout(1100);
@@ -242,7 +242,7 @@ await check('a finding is created from the popup with no bounty required', async
   await page.click('#add-finding');
   await page.fill('#fs-title', 'Broken Access Control in Nutrition Hub');
   await page.fill('#fs-type', 'IDOR / BOLA');
-  await page.selectOption('#fs-severity', 'high');
+  await page.click('#fs-severity-host .segment:text-is("High")');
   await page.click('#finding-form button[type=submit]');
   await expectToast(page, /Finding #1 saved/);
   await page.waitForFunction(() => document.getElementById('t-findings').textContent === '1');
@@ -345,8 +345,9 @@ await check('finding numbers continue from the imported counter', async () => {
   await page.click('#add-finding');
   await page.fill('#fs-title', 'Broken Access Control in Nutrition Hub');
   await page.fill('#fs-type', 'IDOR / BOLA');
+  await page.click('#fs-more');
   await page.selectOption('#fs-program', { label: 'Walmart' });
-  await page.selectOption('#fs-severity', 'high');
+  await page.click('#fs-severity-host .segment:text-is("High")');
   await page.click('#finding-form button[type=submit]');
   await expectToast(page, /Finding #107 saved/);
 });

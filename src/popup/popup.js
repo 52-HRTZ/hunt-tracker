@@ -10,7 +10,7 @@ import * as repo from '../lib/repo.js';
 import { bindDraftForm } from '../lib/drafts.js';
 // The very same component the dashboard uses, so the two cannot drift.
 import {
-  combobox, quickPicks, MASK, setProgramAliases, programLabel, privacyControl, hides, durationText, clockText,
+  el as node, combobox, quickPicks, segmented, MASK, setProgramAliases, programLabel, privacyControl, hides, durationText, clockText,
 } from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
@@ -20,7 +20,9 @@ import {
 import {
   formatDayLong, formatTimeOfDay, dateKey, parseDateInput,
 } from '../lib/time.js';
-import { dayReport, currentStreak, convertFindings, knownTopics, quickTypes } from '../lib/analytics.js';
+import {
+  dayReport, currentStreak, convertFindings, knownTopics, quickTypes, recentStarts,
+} from '../lib/analytics.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -29,6 +31,8 @@ const state = {
   prefs: null,
   programs: [],
   active: null,
+  switching: false, // picking what comes after the running session
+  today: null,
   tickHandle: null,
 };
 
@@ -95,6 +99,7 @@ function openApp(hash = '') {
  * id `fs-type`, so the draft binding and the save handler are unchanged.
  */
 let typePicks = null;
+let severityButtons = null;
 async function buildTypeCombo(settings) {
   const host = $('fs-type-host');
   if (!host) return;
@@ -117,15 +122,36 @@ async function buildTypeCombo(settings) {
   host.replaceChildren(combo.wrap, typePicks.wrap);
 }
 
-/** The study topic, suggesting the ones used before. */
+/** The study topic, with the ones used last as one-click picks. */
 async function buildTopicCombo() {
-  const combo = combobox({ options: hides('topics') ? [] : knownTopics(await repo.listSessions()), placeholder: 'What are you studying?' });
+  const topics = hides('topics') ? [] : knownTopics(await repo.listSessions());
+  const combo = combobox({ options: topics, placeholder: 'What are you studying?' });
+  combo.input.value = $('topic')?.value ?? '';
   combo.input.id = 'topic';
-  $('topic-host').replaceChildren(combo.wrap);
+  $('topic-host').replaceChildren(combo.wrap, quickPicks(combo, topics.slice(0, 4)).wrap);
 }
 
-function syncTopicField() {
-  $('topic-field').hidden = $('activity').value !== STUDY_ACTIVITY;
+/* ----------------------------------------------------------- hunt/study -- */
+
+/**
+ * Hunt or Study. The hidden activity select holds the answer: Study is one of
+ * the activities, and any other one is hunting.
+ */
+function setActivity(id, { remember = true } = {}) {
+  const study = id === STUDY_ACTIVITY;
+  if (!study) state.huntActivity = id;
+  state.prefsActivity = id;
+  $('activity').value = id;
+  state.activityButtons?.sync();
+  for (const [mode, on] of [['mode-hunt', !study], ['mode-study', study]]) {
+    $(mode).classList.toggle('is-on', on);
+    $(mode).setAttribute('aria-pressed', String(on));
+  }
+  $('program-field').hidden = study;
+  $('activity-field').hidden = study;
+  $('topic-field').hidden = !study;
+  if (study) toggleProgramForm(false);
+  if (remember) store.setPrefs({ lastActivity: id }).catch((err) => fail(err, 'saving your choice'));
 }
 
 /* -------------------------------------------------------------- privacy -- */
@@ -133,6 +159,7 @@ function syncTopicField() {
 const syncPrivacy = privacyControl($('privacy'), async (choice) => {
   state.prefs = { ...state.prefs, ...choice };
   try {
+    await buildTopicCombo(); // it holds topics that may just have been hidden
     await render();
     await store.setHiding(choice);
   } catch (err) {
@@ -159,11 +186,36 @@ function renderProgramOptions() {
 }
 
 function renderActivityOptions(selected) {
-  const items = state.settings.activities
-    .filter((a) => !a.archived)
-    .map((a) => ({ value: a.id, label: a.label }));
-  fillSelect($('activity'), items, selected);
-  syncTopicField();
+  const hunting = state.settings.activities.filter((a) => !a.archived && a.id !== STUDY_ACTIVITY);
+  const select = $('activity');
+  fillSelect(select, [...hunting, { id: STUDY_ACTIVITY, label: 'Study' }]
+    .map((a) => ({ value: a.id, label: a.label })), selected);
+  const picker = segmented(select, hunting, { wrap: true });
+  state.activityButtons = picker;
+  $('activity-host').replaceChildren(picker.wrap);
+  if (!hunting.some((a) => a.id === state.huntActivity)) state.huntActivity = hunting[0]?.id ?? 'hunt';
+  setActivity(select.value, { remember: false });
+}
+
+/** The last few things worked on, each one click away. */
+function renderRecent(sessions) {
+  const { active } = state;
+  const items = recentStarts(sessions, { ...state.settings, programs: state.programs, limit: 4 })
+    .filter((r) => !active || r.activity !== active.activity
+      || r.programId !== active.programId || r.topic !== (active.topic ?? ''))
+    .slice(0, 3);
+  $('recent-field').hidden = !items.length;
+  $('recent').replaceChildren(...items.map((item) => {
+    const activity = activityLabel(item.activity);
+    const name = item.programId ? programName(item.programId) : (hides('topics') ? '' : item.topic);
+    const label = [name, activity].filter(Boolean).join(' · ');
+    return node('button', {
+      type: 'button', class: 'recent-start', title: `Start ${label}`, onClick: () => start(item),
+    },
+      node('strong', { class: 'truncate' }, name || activity),
+      node('span', { class: 'recent-activity truncate' },
+        node('span', { class: 'dot', style: { background: activityColor(item.activity) } }), name ? activity : 'No program'));
+  }));
 }
 
 function programName(id) {
@@ -174,22 +226,30 @@ function activityLabel(id) {
   return state.settings.activities.find((a) => a.id === id)?.label ?? id;
 }
 
+function activityColor(id) {
+  return state.settings.activities.find((a) => a.id === id)?.color ?? 'var(--accent)';
+}
+
 function showView(name) {
   $('view-idle').hidden = name !== 'idle';
   $('view-running').hidden = name !== 'running';
 }
 
-function renderRunning() {
+async function renderRunning() {
   const { active } = state;
+  const study = active.activity === STUDY_ACTIVITY;
   showView('running');
-  $('running-context').innerHTML = '';
-  const ctx = $('running-context');
-  ctx.append(programName(active.programId));
-  const sep = document.createElement('span');
-  sep.className = 'sep';
-  sep.textContent = '·';
-  ctx.append(sep, activityLabel(active.activity), active.topic && !hides('topics') ? ` · ${active.topic}` : '');
+  $('running-label').textContent = study ? 'STUDYING' : 'HUNTING';
+  const topic = hides('topics') ? '' : active.topic;
+  // Without a program or topic the activity alone says enough.
+  const name = active.programId ? programName(active.programId) : topic;
+  $('running-context').replaceChildren(
+    ...(name ? [name, node('span', { class: 'sep' }, '·')] : []), activityLabel(active.activity));
   $('running-since').textContent = hides('hours') ? '' : `Started ${formatTimeOfDay(active.startTime)}`;
+  const note = $('note');
+  note.classList.toggle('is-masked', hides('names'));
+  // A redraw must not disturb a note that is being typed.
+  if (document.activeElement !== note) note.value = await store.getActiveNote(active.id);
   tick();
   startTicking();
 }
@@ -221,24 +281,20 @@ async function renderSavedBanner() {
     return;
   }
   banner.hidden = false;
-  banner.innerHTML = '';
-  const line = document.createElement('div');
-  line.className = 'ok';
-  line.textContent = `Session saved ✓  ${durationText(saved.durationMs)}`;
-  const meta = document.createElement('div');
-  meta.className = 'meta';
-  meta.textContent = `${formatDayLong(saved.date)} · ${activityLabel(saved.activity)} · ${programName(saved.programId)}`;
-  banner.append(line, meta);
-  $('start').textContent = 'START AGAIN';
+  const what = [saved.programId ? programName(saved.programId) : null, activityLabel(saved.activity)].filter(Boolean);
+  banner.replaceChildren(
+    node('span', { class: 'ok' }, `Session saved ✓ ${durationText(saved.durationMs)}`),
+    node('span', { class: 'meta truncate' }, what.join(' · ')));
 }
 
 async function renderToday() {
   const today = dateKey();
+  state.today = today;
   const [sessions, findings] = await Promise.all([repo.sessionsForDay(today), repo.listFindings()]);
   const report = dayReport(today, sessions, convertFindings(findings, state.settings), state.settings.activities);
   const allSessions = await repo.listSessions();
 
-  $('today-date').textContent = formatDayLong(today);
+  $('today-date').textContent = `Today · ${formatDayLong(today)}`;
   $('t-time').textContent = durationText(report.focusedMs);
   $('t-sessions').textContent = String(report.sessions);
   $('t-findings').textContent = String(report.findings);
@@ -265,49 +321,75 @@ async function renderToday() {
 
 async function render() {
   state.active = await store.getActiveSession();
-  if (state.active) {
-    renderRunning();
+  if (!state.active) state.switching = false;
+  if (state.active && !state.switching) {
+    await renderRunning();
   } else {
     stopTicking();
     showView('idle');
+    renderRecent(await repo.listSessions());
     renderProgramOptions();
     renderActivityOptions(state.prefsActivity);
     await renderSavedBanner();
+    $('start').textContent = state.switching ? 'SWITCH' : 'START';
+    $('switch-cancel').hidden = !state.switching;
   }
+  // Choosing what comes next needs the room.
+  $('today').hidden = Boolean(state.active && state.switching);
   await renderToday();
 }
 
 /* -------------------------------------------------------------- actions -- */
 
-async function onStart() {
-  const btn = $('start');
-  btn.disabled = true;
+/** Start this, saving the running session first when switching. */
+async function start({ programId, activity, topic }) {
+  const buttons = [$('start'), ...document.querySelectorAll('.recent-start')];
+  for (const b of buttons) b.disabled = true;
   try {
-    const programId = $('program').value || null;
-    const activity = $('activity').value;
-    state.active = await repo.startSession({
-      programId, activity, topic: activity === STUDY_ACTIVITY ? $('topic').value : '',
-    });
+    const study = activity === STUDY_ACTIVITY;
+    // Studying says nothing about which program comes next.
+    const next = { programId: study ? null : programId, activity, topic: study ? topic : '', remember: !study };
+    if (state.switching) {
+      const { stopped } = await repo.switchSession(next);
+      toast(stopped.discarded ? 'The last one was too short to save' : `Saved ${durationText(stopped.session.durationMs)}`);
+    } else {
+      await repo.startSession(next);
+    }
+    state.switching = false;
+    if (!study) {
+      state.prefsProgramId = next.programId;
+      state.prefsActivity = activity;
+      state.huntActivity = activity;
+      $('program').value = next.programId ?? '';
+    }
     $('topic').value = '';
     await render();
   } catch (err) {
     fail(err, 'starting session');
     await render();
   } finally {
-    btn.disabled = false;
+    for (const b of buttons) b.disabled = false;
   }
+}
+
+const onStart = () => start({
+  programId: $('program').value || null, activity: $('activity').value, topic: $('topic').value,
+});
+
+async function setSwitching(on) {
+  state.switching = on;
+  await render();
 }
 
 async function onStop() {
   const btn = $('stop');
   btn.disabled = true;
   try {
-    const result = await repo.stopSession();
+    const result = await repo.stopSession({ note: $('note').value });
     stopTicking();
     state.active = null;
     const prefs = await store.getPrefs();
     state.prefsProgramId = prefs.lastProgramId;
-    state.prefsActivity = prefs.lastActivity;
     await render();
     if (result.discarded) {
       toast('Too short to save — discarded', 'err');
@@ -408,19 +490,34 @@ function openFindingSheet() {
   const items = state.programs
     .filter((p) => p.active)
     .map((p) => ({ value: p.id, label: programLabel(p.id, p.name) }));
-  fillSelect($('fs-program'), items, $('program').value || state.prefsProgramId, { placeholder: 'No program' });
-  fillSelect($('fs-severity'), SEVERITIES.map((s) => ({ value: s.id, label: s.label })), 'medium');
+  // While hunting, the bug is in the program the timer runs for.
+  const hunting = state.active && state.active.activity !== STUDY_ACTIVITY;
+  fillSelect($('fs-program'), items,
+    hunting ? state.active.programId : ($('program').value || state.prefsProgramId), { placeholder: 'No program' });
+  $('fs-severity').value = 'medium';
   $('fs-title').value = '';
   $('fs-type').value = '';
   $('fs-notes').value = '';
   $('fs-date').value = '';
   typePicks.sync();
+  severityButtons.sync();
+  showExtra(false);
   sheet.hidden = false;
   findingDraftHandle().restore().then((restored) => {
     typePicks.sync();
+    severityButtons.sync();
+    showExtra(Boolean($('fs-notes').value || $('fs-date').value));
     if (restored) toast('Restored your unsaved draft');
     $('fs-title').focus();
   });
+}
+
+/** Program, notes and date. Closed, the button still says which program it is for. */
+function showExtra(open) {
+  $('fs-extra').hidden = !open;
+  const more = $('fs-more');
+  more.setAttribute('aria-expanded', String(open));
+  more.textContent = open ? 'Less ▴' : `${$('fs-program').selectedOptions[0].textContent} · notes, date ▾`;
 }
 
 async function onSaveFinding(event) {
@@ -468,6 +565,13 @@ async function boot() {
     state.prefs = prefs;
     syncPrivacy(prefs);
 
+    if (prefs.lastActivity === STUDY_ACTIVITY) {
+      state.huntActivity = (await repo.listSessions()).findLast((s) => s.activity !== STUDY_ACTIVITY)?.activity;
+    }
+    fillSelect($('fs-severity'), SEVERITIES.map((s) => ({ value: s.id, label: s.label })), 'medium');
+    severityButtons = segmented($('fs-severity'),
+      SEVERITIES.map((s) => (s.id === 'info' ? { ...s, label: 'Info', title: s.label } : s)));
+    $('fs-severity-host').replaceChildren(severityButtons.wrap);
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
     await Promise.all([buildTypeCombo(settings), buildTopicCombo()]);
 
@@ -485,26 +589,33 @@ $('new-program').addEventListener('click', () => toggleProgramForm(true));
 $('np-cancel').addEventListener('click', () => toggleProgramForm(false));
 $('program-form').addEventListener('submit', onSaveProgram);
 
-$('program').addEventListener('change', (e) => store.setPrefs({ lastProgramId: e.target.value || null }));
-$('activity').addEventListener('change', (e) => {
-  syncTopicField();
-  store.setPrefs({ lastActivity: e.target.value });
+$('program').addEventListener('change', (e) => {
+  state.prefsProgramId = e.target.value || null;
+  store.setPrefs({ lastProgramId: state.prefsProgramId });
+});
+$('activity').addEventListener('change', (e) => setActivity(e.target.value));
+$('mode-hunt').addEventListener('click', () => setActivity(state.huntActivity));
+$('mode-study').addEventListener('click', () => setActivity(STUDY_ACTIVITY));
+$('switch').addEventListener('click', () => setSwitching(true).catch((err) => fail(err, 'switching')));
+$('switch-cancel').addEventListener('click', () => setSwitching(false).catch((err) => fail(err, 'switching')));
+// Saved as it is typed: the popup closes at any click outside it.
+$('note').addEventListener('input', (e) => {
+  if (state.active) store.setActiveNote(state.active.id, e.target.value).catch((err) => fail(err, 'saving the note'));
 });
 
 $('add-finding').addEventListener('click', openFindingSheet);
+$('fs-more').addEventListener('click', () => showExtra($('fs-extra').hidden));
 $('fs-close').addEventListener('click', () => { $('finding-sheet').hidden = true; });
 $('fs-cancel').addEventListener('click', () => { $('finding-sheet').hidden = true; });
 $('finding-form').addEventListener('submit', onSaveFinding);
 
 $('open-dashboard').addEventListener('click', () => openApp('#dashboard'));
-$('open-findings').addEventListener('click', () => openApp('#findings'));
-$('open-programs').addEventListener('click', () => openApp('#programs'));
 
 // Space toggles the timer, so the whole loop is reachable without the mouse.
 document.addEventListener('keydown', (e) => {
   if (e.key !== ' ' || e.target.matches('input, textarea, select, button')) return;
   e.preventDefault();
-  if (state.active) onStop(); else onStart();
+  if (state.active && !state.switching) onStop(); else onStart();
 });
 
 // Another popup window or the worker may change the timer underneath us.
@@ -516,14 +627,19 @@ store.onChange((changes) => {
     state.prefs = { ...state.prefs, ...changes.prefs.newValue };
     if (String(store.hiddenKinds(state.prefs)) !== before) {
       syncPrivacy(state.prefs);
-      render().catch((err) => fail(err, 'syncing privacy'));
+      buildTopicCombo().then(render).catch((err) => fail(err, 'syncing privacy'));
     }
   }
 });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopTicking();
-  else if (state.active) startTicking();
+  else if (state.active && !state.switching) startTicking();
 });
+
+// Left open past midnight, the numbers move on to the new day.
+setInterval(() => {
+  if (state.today && state.today !== dateKey()) renderToday().catch((err) => fail(err, 'starting a new day'));
+}, 30_000);
 
 boot();

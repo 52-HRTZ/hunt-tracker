@@ -672,3 +672,19 @@ test('privacy masks program URLs and scope text', () => {
   assert.equal(ui.maskDetail('hackerone.com/acme'), ui.MASK);
   ui.setPrivacy(false);
 });
+
+test('recent starts are distinct, newest first, and leave out what is no longer used', () => {
+  const programs = [{ id: 'a', active: true }, { id: 'old', active: false }];
+  const activities = [{ id: 'hunt' }, { id: 'recon' }, { id: 'gone', archived: true }];
+  const s = (startTime, activity, programId = null, topic = '') => ({ startTime, activity, programId, topic });
+  const list = [
+    s(1, 'recon', 'a'), s(2, 'hunt', 'a'), s(3, 'hunt', 'a'), s(4, 'hunt', 'old'),
+    s(5, 'gone', 'a'), s(6, 'study', 'a', 'OAuth'), s(7, 'study', null, 'oauth'),
+  ];
+  assert.deepEqual(analytics.recentStarts(list, { programs, activities }), [
+    { activity: 'study', programId: null, topic: 'oauth' },
+    { activity: 'hunt', programId: 'a', topic: '' },
+    { activity: 'recon', programId: 'a', topic: '' },
+  ]);
+  assert.equal(analytics.recentStarts(list, { programs, activities, limit: 1 }).length, 1);
+});

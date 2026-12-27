@@ -10,6 +10,7 @@
  */
 
 const KEY_ACTIVE = 'activeSession';
+const KEY_NOTE = 'activeNote';
 const KEY_PREFS = 'prefs';
 const KEY_LAST_SAVED = 'lastSavedSession';
 const KEY_BACKUP = 'backupState';
@@ -73,7 +74,20 @@ export async function setActiveSession(session) {
 }
 
 export async function clearActiveSession() {
-  await area().remove(KEY_ACTIVE);
+  await area().remove([KEY_ACTIVE, KEY_NOTE]);
+}
+
+/**
+ * The note typed while the timer runs. Kept apart from the timer itself, so a
+ * late write of it can never bring a stopped session back.
+ */
+export async function getActiveNote(sessionId) {
+  const saved = await readKey(KEY_NOTE, null);
+  return saved?.id === sessionId ? saved.note : '';
+}
+
+export async function setActiveNote(sessionId, note) {
+  await area().set({ [KEY_NOTE]: { id: sessionId, note } });
 }
 
 /* ----------------------------------------------------------------- prefs -- */
