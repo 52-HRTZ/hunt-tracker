@@ -6,11 +6,9 @@
  * activity, so study time tracked before this page existed is already here.
  */
 
-import { el, statTile, sectionCard, barList, table, num, deltaBadge } from '../ui.js';
+import { el, statTile, sectionCard, barList, table, num, deltaBadge, hides, durationText, maskLabels, hiddenNote, MASK } from '../ui.js';
 import { summarize, studySessions, studyReview, currentStreak, monthRange } from '../../lib/analytics.js';
-import {
-  periodRange, previousRange, formatDuration, formatDayLong, formatMonthLong,
-} from '../../lib/time.js';
+import { periodRange, previousRange, formatDayLong, formatMonthLong } from '../../lib/time.js';
 import { STUDY_ACTIVITY, monthKeyOf } from '../../lib/models.js';
 import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
 import { periodsOf } from '../../lib/goals.js';
@@ -38,8 +36,8 @@ export function renderStudy(root, ctx) {
     const previous = previousRange(period, Date.now(), settings.weekStartsOn);
     const value = summarize({ sessions: study, from: range.from, to: range.to }).focusedMs;
     const earlier = summarize({ sessions: study, from: previous.from, to: previous.to }).focusedMs;
-    return statTile(label, formatDuration(value), {
-      sub: deltaBadge(value, earlier, { label: previous.label, format: formatDuration }),
+    return statTile(label, durationText(value), {
+      sub: deltaBadge(value, earlier, { label: previous.label, format: durationText }),
     });
   };
 
@@ -52,12 +50,12 @@ export function renderStudy(root, ctx) {
 
   const streak = isCurrent ? currentStreak(study) : 0;
   const facts = [
-    ['Most studied topic', review.topics.length > 0 && [review.topics[0].label, formatDuration(review.topics[0].value)]],
-    ['Best month', review.bestMonth && [formatMonthLong(review.bestMonth.key), formatDuration(review.bestMonth.focusedMs)]],
-    ['Best day', review.bestDay && [formatDayLong(review.bestDay.key), formatDuration(review.bestDay.ms)]],
+    ['Most studied topic', review.topics.length > 0 && [hides('topics') ? MASK : review.topics[0].label, durationText(review.topics[0].value)]],
+    ['Best month', review.bestMonth && [formatMonthLong(review.bestMonth.key), durationText(review.bestMonth.focusedMs)]],
+    ['Best day', review.bestDay && [formatDayLong(review.bestDay.key), durationText(review.bestDay.ms)]],
     ['Longest streak', review.longestStreak > 0 && [`${review.longestStreak} day${review.longestStreak === 1 ? '' : 's'}`, 'in a row']],
-    ['Strongest weekday', review.bestWeekday && [WEEKDAYS[review.bestWeekday.day], formatDuration(review.bestWeekday.ms)]],
-    ['Longest session', review.longestSession && [formatDuration(review.longestSession.durationMs), formatDayLong(review.longestSession.date)]],
+    ['Strongest weekday', review.bestWeekday && [WEEKDAYS[review.bestWeekday.day], durationText(review.bestWeekday.ms)]],
+    ['Longest session', review.longestSession && [durationText(review.longestSession.durationMs), formatDayLong(review.longestSession.date)]],
   ].filter(([, fact]) => fact);
 
   // The map is the index: it picks one day, and only that day is listed. Start
@@ -78,10 +76,10 @@ export function renderStudy(root, ctx) {
         yearButtons(year, (next) => { ui.year = next; ctx.rerender(); }))),
     isCurrent ? timerBar(ctx, { study: true }) : null,
     el('div', { class: 'stat-grid' },
-      statTile('Study Time', formatDuration(now.focusedMs), { sub: compare('focusedMs', formatDuration) }),
+      statTile('Study Time', durationText(now.focusedMs), { sub: compare('focusedMs', durationText) }),
       statTile('Study Days', num(now.activeDays), { sub: compare('activeDays', num) }),
       statTile('Sessions', num(now.sessions), { sub: compare('sessions', num) }),
-      statTile('Per Study Day', formatDuration(now.avgDayMs), { sub: compare('avgDayMs', formatDuration) }),
+      statTile('Per Study Day', durationText(now.avgDayMs), { sub: compare('avgDayMs', durationText) }),
       isCurrent ? periodTile('This Month', 'month') : null,
       isCurrent ? periodTile('This Week', 'week') : null),
     sectionCard('Study Goals', studyGoals.length
@@ -99,17 +97,17 @@ export function renderStudy(root, ctx) {
         day ? el('div', { class: 'map-detail' },
           el('div', { class: 'map-detail-head' },
             el('strong', {}, formatDayLong(day)),
-            el('span', { class: 'dim' }, ` · ${formatDuration(dayMs)} · pick another day on the map`)),
+            el('span', { class: 'dim' }, ` · ${durationText(dayMs)} · pick another day on the map`)),
           sessionCards(ctx, daySessions)) : null),
       addSessionButton(ctx, '+ Add study time', { activity: STUDY_ACTIVITY })),
     sectionCard('Study in Review', facts.length ? factGrid(facts) : nothing()),
     el('div', { class: 'grid-2' },
       sectionCard('Time by Topic', review.topics.length
-        ? barList(review.topics.map((r) => ({ ...r, color: 'var(--warn)' })), { format: (v) => formatDuration(v) })
+        ? hides('hours') ? hiddenNote() : barList(maskLabels(review.topics, 'topics', 'Topic').map((r) => ({ ...r, color: 'var(--warn)' })), { format: (v) => durationText(v) })
         : nothing()),
       sectionCard('Month by Month', table(
         ['Month', { label: 'Studied', align: 'right' }, { label: 'Sessions', align: 'right' }],
-        review.months.map((m) => [formatMonthLong(m.key), formatDuration(m.focusedMs), num(m.sessions)]),
+        review.months.map((m) => [formatMonthLong(m.key), durationText(m.focusedMs), num(m.sessions)]),
         { emptyText: 'No study time in this year' },
       ))),
   ].filter(Boolean));

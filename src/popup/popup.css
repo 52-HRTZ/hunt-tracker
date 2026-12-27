@@ -23,7 +23,12 @@ html {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line-soft);
+  position: relative;
 }
+/* The popup is too narrow for a menu that lines up with its button. */
+.pop-head .privacy { position: static; }
+.pop-head .privacy-menu { right: 12px; }
+.pop-head #privacy-more { background: transparent; border-color: transparent; }
 .brand {
   display: flex; align-items: center; gap: 7px;
   font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--text-dim);

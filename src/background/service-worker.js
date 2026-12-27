@@ -8,7 +8,7 @@
  * chrome.alarms wakes it back up to refresh the badge.
  */
 
-import { getActiveSession } from '../lib/store.js';
+import { getActiveSession, getPrefs, hiddenKinds } from '../lib/store.js';
 import { formatBadge } from '../lib/time.js';
 import { getSettings, dropUndo } from '../lib/db.js';
 import { runAutoBackup, settleDownload } from '../lib/autobackup.js';
@@ -27,9 +27,10 @@ async function refreshBadge() {
       return;
     }
     const elapsed = Date.now() - active.startTime;
+    const hidden = hiddenKinds(await getPrefs()).includes('hours');
     await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
-    await chrome.action.setBadgeText({ text: formatBadge(elapsed) });
-    await chrome.action.setTitle({ title: `Hunting — ${formatBadge(elapsed)} elapsed. Click to stop.` });
+    await chrome.action.setBadgeText({ text: hidden ? '●' : formatBadge(elapsed) });
+    await chrome.action.setTitle({ title: hidden ? 'Hunting. Click to stop.' : `Hunting — ${formatBadge(elapsed)} elapsed. Click to stop.` });
     await ensureAlarm();
   } catch (err) {
     // A badge failure must never take the worker down; the timer data is safe
@@ -80,7 +81,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // step the instant START or STOP is pressed rather than on the next minute.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if ('activeSession' in changes) refreshBadge();
+  if ('activeSession' in changes || 'prefs' in changes) refreshBadge();
   // Switched back on: do not wait for the next hour.
   const backup = changes.backupState;
   if (backup?.newValue?.auto && backup.oldValue?.auto === false) upkeep();

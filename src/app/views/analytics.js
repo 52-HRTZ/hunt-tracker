@@ -5,15 +5,14 @@
 
 import {
   el, statTile, sectionCard, barList, columnChart, table,
-  money, num, pct, coarseDuration, hidesAmounts, programLabel, periodBar, currencyNote,
+  money, num, pct, coarseDuration, programLabel, periodBar, currencyNote, hides, durationText, maskLabels, hiddenNote, MASK
 } from '../ui.js';
 import {
   summarize, timeByActivity, byProgram, byType, bySeverity, byStatus,
   dailySeries, seriesBounds, monthlySeries, lifecycle, programResponse, currentStreak,
 } from '../../lib/analytics.js';
 import {
-  periodRange, formatDuration, formatDayShort, formatMonthLong,
-  dateKey, hoursOf,
+  periodRange, formatDayShort, formatMonthLong, dateKey, hoursOf,
 } from '../../lib/time.js';
 
 export function renderAnalytics(root, ctx) {
@@ -26,13 +25,14 @@ export function renderAnalytics(root, ctx) {
   const s = summarize({ sessions, findings, from: range.from, to: range.to });
 
   /* ------------------------------------------------------------- headline -- */
+  const hoursEach = (h) => (hides('hours') ? MASK : num(h, 1));
   const streak = currentStreak(sessions);
   const kpis = el('div', { class: 'stat-grid' },
-    statTile('Focused Time', formatDuration(s.focusedMs), {
+    statTile('Focused Time', durationText(s.focusedMs), {
       sub: s.activeDays ? `${s.activeDays} active day${s.activeDays === 1 ? '' : 's'}` : null,
     }),
     statTile('Sessions', num(s.sessions), {
-      sub: s.sessions ? `avg ${formatDuration(s.avgSessionMs)}` : null,
+      sub: s.sessions ? `avg ${durationText(s.avgSessionMs)}` : null,
     }),
     statTile('Findings', num(s.findings)),
     statTile('Reports', num(s.reports), {
@@ -47,7 +47,7 @@ export function renderAnalytics(root, ctx) {
       tone: 'money',
       title: 'Bounty paid in this period divided by the hours spent on anything but Study',
     }),
-    statTile('Hours / Finding', s.hoursPerFinding != null ? num(s.hoursPerFinding, 1) : '—', {
+    statTile('Hours / Finding', s.hoursPerFinding != null ? hoursEach(s.hoursPerFinding) : '—', {
       title: 'Focused hours spent per finding discovered',
     }));
 
@@ -60,13 +60,13 @@ export function renderAnalytics(root, ctx) {
   const daily = dailySeries(sessions, findings, fromKey, toKey);
 
   const focusChart = sectionCard('Daily Focused Hours',
-    columnChart(
+    hides('hours') ? hiddenNote() : columnChart(
       daily.map((d) => ({
         label: formatDayShort(d.key),
         value: hoursOf(d.focusedMs),
         highlight: d.key === dateKey(),
       })),
-      { format: (v) => formatDuration(v * 3600000), color: 'var(--accent)' },
+      { format: (v) => durationText(v * 3600000), color: 'var(--accent)' },
     ));
 
   const findingsChart = sectionCard('Findings Over Time',
@@ -75,11 +75,9 @@ export function renderAnalytics(root, ctx) {
       { format: (v) => `${v} finding${v === 1 ? '' : 's'}`, color: 'var(--info)' },
     ));
 
-  const hidden = () => el('div', { class: 'empty' }, 'Hidden in privacy mode');
-
   const bountyChart = sectionCard('Bounty Over Time (paid)',
-    hidesAmounts()
-      ? hidden()
+    hides('amounts')
+      ? hiddenNote()
       : columnChart(
         daily.map((d) => ({ label: formatDayShort(d.key), value: d.bounty })),
         { format: (v) => money(v, currency), color: 'var(--money)', emptyText: 'No bounties paid yet' },
@@ -88,8 +86,8 @@ export function renderAnalytics(root, ctx) {
   /* ---------------------------------------------------------- breakdowns -- */
   const activityRows = timeByActivity(inSessions, settings.activities);
   const activityPanel = sectionCard('Time by Activity',
-    barList(activityRows, {
-      format: (v, row) => `${formatDuration(v)}${row.sessions ? ` · ${row.sessions}` : ''}`,
+    hides('hours') ? hiddenNote() : barList(activityRows, {
+      format: (v, row) => `${durationText(v)}${row.sessions ? ` · ${row.sessions}` : ''}`,
     }));
 
   // Program names are as identifying as amounts, so privacy mode swaps in the
@@ -101,18 +99,18 @@ export function renderAnalytics(root, ctx) {
 
   const programRows = relabel(byProgram(inSessions, createdFindings, programs));
   const programPanel = sectionCard('Time by Program',
-    barList(programRows.map((r) => ({
+    hides('hours') ? hiddenNote() : barList(programRows.map((r) => ({
       ...r,
       color: 'var(--info)',
       note: r.findings ? `${r.findings}F` : null,
-    })), { format: (v) => formatDuration(v), emptyText: 'No sessions in this period' }));
+    })), { format: (v) => durationText(v), emptyText: 'No sessions in this period' }));
 
-  const typeRows = byType(createdFindings);
+  const typeRows = maskLabels(byType(createdFindings), 'types', 'Type');
   const typePanel = sectionCard('Findings by Type',
     barList(typeRows.map((r) => ({
       ...r,
       color: 'var(--warn)',
-      note: r.bounty && !hidesAmounts() ? money(r.bounty, currency, { compact: true }) : null,
+      note: r.bounty && !hides('amounts') ? money(r.bounty, currency, { compact: true }) : null,
     })), { format: (v) => num(v), emptyText: 'No findings in this period' }));
 
   const severityPanel = sectionCard('Findings by Severity',
@@ -126,7 +124,7 @@ export function renderAnalytics(root, ctx) {
     .filter((r) => r.bounty > 0)
     .map((r) => ({ ...r, value: r.bounty, color: 'var(--money)' }));
   const bountyProgramPanel = sectionCard('Bounty by Program',
-    hidesAmounts() ? hidden() : barList(bountyByProgram, {
+    hides('amounts') ? hiddenNote() : barList(bountyByProgram, {
       format: (v) => money(v, currency),
       emptyText: 'No paid bounties in this period',
     }));
@@ -135,7 +133,7 @@ export function renderAnalytics(root, ctx) {
     .filter((r) => r.bounty > 0)
     .map((r) => ({ ...r, value: r.bounty, color: 'var(--money)' }));
   const bountyTypePanel = sectionCard('Bounty by Type',
-    hidesAmounts() ? hidden() : barList(bountyByType, {
+    hides('amounts') ? hiddenNote() : barList(bountyByType, {
       format: (v) => money(v, currency),
       emptyText: 'No paid bounties in this period',
     }));
@@ -173,7 +171,7 @@ export function renderAnalytics(root, ctx) {
         const hours = hoursOf(m.huntMs);
         return [
           formatMonthLong(m.key),
-          formatDuration(m.focusedMs),
+          durationText(m.focusedMs),
           num(m.sessions),
           num(m.findings),
           num(m.reports),

@@ -7,6 +7,8 @@
  */
 
 import { unconvertedTotals } from '../lib/analytics.js';
+import { HIDE_KINDS, hiddenKinds } from '../lib/store.js';
+import { formatClock, formatDuration, formatTimeOfDay } from '../lib/time.js';
 
 /** Create an element. Children may be nodes or strings; text is never parsed as HTML. */
 export function el(tag, attrs = {}, ...children) {
@@ -68,8 +70,8 @@ export function $$(sel, root = document) {
 /** The mask shown in place of everything privacy mode hides. */
 export const MASK = '\u2022\u2022\u2022\u2022';
 
-// Two separate things can be hidden: what was earned, and whose bugs these are.
-const hiding = { amounts: false, names: false };
+// The kinds hidden right now; see HIDE_KINDS.
+let hiding = new Set();
 
 /**
  * Stable aliases for program names, so a screenshot taken in privacy mode is
@@ -96,65 +98,126 @@ export function aliasFor(programId) {
  */
 export function programLabel(programId, fallbackName = null, { noneLabel = 'No program' } = {}) {
   if (!programId) return noneLabel;
-  if (hiding.names) return aliasFor(programId);
+  if (hides('names')) return aliasFor(programId);
   return fallbackName ?? 'Deleted program';
 }
 
 /** A finding's title names the bug, so privacy mode shows its number instead. */
 export function findingTitle(finding) {
-  return hiding.names ? `Finding #${finding.ref}` : finding.title;
+  return hides('names') ? `Finding #${finding.ref}` : finding.title;
 }
 
 /** Mask a URL, domain or scope string while privacy mode is on. */
 export function maskDetail(text) {
-  if (!hiding.names) return text;
+  if (!hides('names')) return text;
   return text ? MASK : text;
 }
 
 /**
- * Privacy mode is enforced HERE, in the one function every view uses to render
- * money. Gating the formatter rather than each call site means a new money
- * readout cannot forget to respect it — and time formatting is untouched, so
- * hours stay screenshot-able.
+ * Privacy mode is enforced HERE, in the functions every view uses to render
+ * money, names and time. Gating the formatter rather than each call site means
+ * a new readout cannot forget to respect it.
  */
-export function setPrivacy(on, what = 'both') {
-  hiding.amounts = Boolean(on) && what !== 'names';
-  hiding.names = Boolean(on) && what !== 'amounts';
+export function setPrivacy(kinds) {
+  hiding = new Set(Array.isArray(kinds) ? kinds : (kinds ? HIDE_KINDS.map((k) => k.id) : []));
   return isPrivate();
 }
 
-export const hidesAmounts = () => hiding.amounts;
-export const hidesNames = () => hiding.names;
+export const hides = (kind) => hiding.has(kind);
+export const isPrivate = () => hiding.size > 0;
 
-export function isPrivate() {
-  return hiding.amounts || hiding.names;
+/** Worked time and clock times, for display. Files and form values use lib/time.js. */
+export const durationText = (ms) => (hides('hours') ? MASK : formatDuration(ms));
+export const clockText = (ms) => (hides('hours') ? MASK : formatClock(ms));
+export const timeText = (ts) => (hides('hours') ? MASK : formatTimeOfDay(ts));
+
+/** Swap the labels of a list of bug types or topics for "Type 1", "Type 2"... */
+export function maskLabels(rows, kind, noun) {
+  return hides(kind) ? rows.map((r, i) => ({ ...r, label: `${noun} ${i + 1}` })) : rows;
 }
 
-/** Draw the eye button: open while everything shows, struck through with a label while hiding. */
-export function syncPrivacyButton(btn) {
-  const on = isPrivate();
-  const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' };
-  btn.replaceChildren(
-    svgEl('svg', { viewBox: '0 0 24 24', width: 17, height: 17, 'aria-hidden': 'true' },
-      svgEl('path', { d: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z', 'stroke-linejoin': 'round', ...line }),
-      svgEl('circle', { cx: 12, cy: 12, r: 2.8, ...line }),
-      on ? svgEl('path', { d: 'M4 20 20 4', ...line }) : null),
-    on ? 'Hidden' : '');
-  btn.classList.toggle('is-on', on);
-  btn.setAttribute('aria-pressed', String(on));
-  const what = [hiding.amounts ? 'Amounts' : null, hiding.names ? 'program and finding names' : null]
-    .filter(Boolean).join(', ');
-  btn.title = on ? `${what[0].toUpperCase()}${what.slice(1)} hidden — click to show` : 'Hide amounts and names';
-  btn.setAttribute('aria-label', btn.title);
+/** Stands in for a chart whose shape would give the hidden thing away. */
+export const hiddenNote = () => el('div', { class: 'empty' }, 'Hidden in privacy mode');
+
+/**
+ * The eye button and its menu: show everything, hide everything, or pick. The
+ * eye itself switches between showing and the way of hiding used last.
+ * `onChange` gets { hideBounties, hideMode, hideKinds }. Returns sync(prefs).
+ */
+export function privacyControl(host, onChange) {
+  let prefs = null;
+  const eye = el('button', {
+    id: 'privacy-toggle', class: 'privacy-btn', type: 'button',
+    onClick: () => change({ hideBounties: !isPrivate() }),
+  });
+  const more = el('button', {
+    id: 'privacy-more', class: 'privacy-btn', type: 'button', title: 'Choose what to hide',
+    'aria-label': 'Choose what to hide', 'aria-expanded': 'false', onClick: () => open(menu.hidden),
+  }, '▾');
+  const menu = el('div', { class: 'privacy-menu', hidden: true });
+  host.replaceChildren(eye, more, menu);
+
+  function open(on) {
+    menu.hidden = !on;
+    more.setAttribute('aria-expanded', String(on));
+  }
+  document.addEventListener('click', (e) => { if (!e.composedPath().includes(host)) open(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') open(false); });
+
+  function change(patch) {
+    if (!prefs) return;
+    const next = { hideBounties: prefs.hideBounties, hideMode: prefs.hideMode, hideKinds: prefs.hideKinds, ...patch };
+    // Hiding with nothing picked would claim "Hidden" over a page that shows all.
+    if (next.hideBounties && next.hideMode === 'custom' && !next.hideKinds.length) {
+      if ('hideKinds' in patch) next.hideBounties = false;
+      else next.hideKinds = ['amounts', 'names'];
+    }
+    sync({ ...prefs, ...next });
+    onChange(next);
+  }
+
+  function sync(next) {
+    prefs = next;
+    const kinds = hiddenKinds(prefs);
+    setPrivacy(kinds);
+    const on = isPrivate();
+    const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' };
+    eye.replaceChildren(
+      svgEl('svg', { viewBox: '0 0 24 24', width: 17, height: 17, 'aria-hidden': 'true' },
+        svgEl('path', { d: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z', 'stroke-linejoin': 'round', ...line }),
+        svgEl('circle', { cx: 12, cy: 12, r: 2.8, ...line }),
+        on ? svgEl('path', { d: 'M4 20 20 4', ...line }) : null),
+      on ? 'Hidden' : '');
+    eye.classList.toggle('is-on', on);
+    eye.setAttribute('aria-pressed', String(on));
+    const listed = HIDE_KINDS.filter((k) => kinds.includes(k.id)).map((k) => k.label).join(', ');
+    eye.title = on ? `Hidden: ${listed}. Click to show` : 'Hide';
+    eye.setAttribute('aria-label', eye.title);
+
+    const mode = on ? prefs.hideMode : 'show';
+    const choice = (id, label, detail, patch) => el('button', {
+      type: 'button', class: `privacy-mode${mode === id ? ' is-on' : ''}`, 'aria-pressed': String(mode === id),
+      onClick: () => change(patch),
+    }, el('strong', {}, label), el('span', { class: 'dim' }, detail));
+    menu.replaceChildren(
+      choice('show', 'Show everything', 'Nothing is hidden', { hideBounties: false }),
+      choice('all', 'Hide everything', 'Money, names, hours, types, topics, platforms', { hideBounties: true, hideMode: 'all' }),
+      choice('custom', 'Custom', 'Pick what to hide', { hideBounties: true, hideMode: 'custom' }),
+      mode === 'custom' ? el('div', { class: 'privacy-kinds' }, HIDE_KINDS.map(({ id, label }) => el('button', {
+        type: 'button', class: `quick-pick${kinds.includes(id) ? ' is-on' : ''}`, 'aria-pressed': String(kinds.includes(id)),
+        onClick: () => change({ hideKinds: kinds.includes(id) ? kinds.filter((k) => k !== id) : [...kinds, id] }),
+      }, label))) : '');
+  }
+  return sync;
 }
 
 /**
  * Cover the private fields of a form until Show is pressed. A field says what
- * it holds with data-private="amount" or "name". Returns the same body.
+ * it holds with data-private and a kind, e.g. "amounts". Returns the same body.
  */
 export function coverPrivate(body, onShow = null) {
   const covered = $$('[data-private]', body)
-    .filter((node) => (node.dataset.private === 'amount' ? hiding.amounts : hiding.names));
+    .filter((node) => hides(node.dataset.private));
   if (!covered.length) return body;
   const masks = covered.map((node) => {
     const mask = el('div', { class: 'covered dim' }, MASK);
@@ -179,7 +242,7 @@ export function coverPrivate(body, onShow = null) {
 }
 
 export function money(amount, currency = 'USD', { compact = false, force = false } = {}) {
-  if (hiding.amounts && !force) return MASK;
+  if (hides('amounts') && !force) return MASK;
   const value = Number(amount) || 0;
   try {
     return new Intl.NumberFormat(undefined, {
@@ -238,6 +301,7 @@ export function periodBar({ period, onPeriodChange }) {
 
 /** "▲ 12% vs last month". The exact earlier value is in the tooltip. */
 export function deltaBadge(value, before, { label, format = String }) {
+  if (format(before) === MASK) return null; // a percentage would still tell
   if (!before) return el('span', { class: 'dim' }, `no data for ${label}`);
   const change = Math.round((((value ?? 0) - before) / before) * 100);
   const tone = change > 0 ? 'delta-up' : (change < 0 ? 'delta-down' : 'dim');

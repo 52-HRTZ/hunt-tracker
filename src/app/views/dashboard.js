@@ -5,14 +5,13 @@
 
 import {
   el, statTile, sectionCard, columnChart, money, num, programLabel,
-  findingTitle, periodBar, deltaBadge, currencyNote, hidesAmounts,
+  findingTitle, periodBar, deltaBadge, currencyNote, hides, durationText, hiddenNote
 } from '../ui.js';
 import {
   summarize, dailySeries, seriesBounds, dayReport, activeDayKeys, currentStreak,
 } from '../../lib/analytics.js';
 import {
-  periodRange, previousRange, formatDuration, formatDayLong, formatDayShort,
-  formatMonthLong, dateKey, addDays, hoursOf,
+  periodRange, previousRange, formatDayLong, formatDayShort, formatMonthLong, dateKey, addDays, hoursOf,
 } from '../../lib/time.js';
 import { monthKeyOf } from '../../lib/models.js';
 import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
@@ -30,10 +29,10 @@ export function renderDashboard(root, ctx) {
 
   const compare = (key, format) => (before
     ? deltaBadge(now[key], before[key], { label: previous.label, format }) : null);
-  const compareMoney = (key) => (hidesAmounts() ? null : compare(key, (v) => money(v, currency)));
+  const compareMoney = (key) => (hides('amounts') ? null : compare(key, (v) => money(v, currency)));
 
   const kpis = el('div', { class: 'stat-grid hero-grid' },
-    statTile('Focused Time', formatDuration(now.focusedMs), { sub: compare('focusedMs', formatDuration) }),
+    statTile('Focused Time', durationText(now.focusedMs), { sub: compare('focusedMs', durationText) }),
     statTile('Paid Bounty', money(now.paidBounty, currency), { tone: 'money', sub: compareMoney('paidBounty') }),
     statTile('$ / Hunting Hour', now.perHour != null ? money(now.perHour, currency) : '—', {
       tone: 'money',
@@ -59,13 +58,13 @@ export function renderDashboard(root, ctx) {
     timerBar(ctx),
     kpis,
     currencyNote(findings, range),
-    sectionCard('Daily Focused Hours', columnChart(
+    sectionCard('Daily Focused Hours', hides('hours') ? hiddenNote() : columnChart(
       daily.map((d) => ({
         label: formatDayShort(d.key),
         value: hoursOf(d.focusedMs),
         highlight: d.key === dateKey(),
       })),
-      { format: (v) => formatDuration(v * 3600000), color: 'var(--accent)' },
+      { format: (v) => durationText(v * 3600000), color: 'var(--accent)' },
     )),
     monthGoals.length
       ? sectionCard(`Goals · ${formatMonthLong(month)}`,
@@ -99,7 +98,7 @@ function dayPanels(ctx) {
     addSessionButton(ctx, '+ Add session', { date: key }));
 
   const facts = [
-    el('span', { class: 'day-total' }, `${formatDuration(report.focusedMs)} focused`),
+    el('span', { class: 'day-total' }, `${durationText(report.focusedMs)} focused`),
     `${num(report.sessions)} session${report.sessions === 1 ? '' : 's'}`,
     `${num(report.reports)} report${report.reports === 1 ? '' : 's'}`,
     `${money(report.paidBounty, settings.defaultCurrency)} paid`,

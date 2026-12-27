@@ -7,7 +7,7 @@
  */
 
 import {
-  el, table, toast, reportError, numberInput, modal, segmented,
+  el, table, toast, reportError, numberInput, modal, segmented, durationText,
 } from '../ui.js';
 import {
   buildBackup, readBackup, restoreBackup, eraseAll, dataCounts, buildCsv, CSV_KINDS, download, stamp,
@@ -15,12 +15,12 @@ import {
 import { BACKUP_EVERY_DAYS, REMIND_AFTER_DAYS, daysWithoutBackup } from '../../lib/autobackup.js';
 import { periodsOf, shiftPeriod } from '../../lib/goals.js';
 import {
-  dateKey, formatDayLong, formatDuration, formatMonthLong, formatTimeOfDay,
+  dateKey, formatDayLong, formatMonthLong, formatTimeOfDay,
 } from '../../lib/time.js';
 import { CURRENCIES, monthKeyOf, newId } from '../../lib/models.js';
 import { validateNumber, formatNumberValue } from '../../lib/numbers.js';
 import { saveSettings, undoReplace, dropUndo } from '../../lib/db.js';
-import { setBackupState, setPrefs, setHidden } from '../../lib/store.js';
+import { setBackupState, setPrefs, setHiding } from '../../lib/store.js';
 import { bindDraftForm, clearAllDrafts, listDrafts } from '../../lib/drafts.js';
 
 const TABS = [
@@ -163,25 +163,21 @@ function generalTab(ctx) {
     drafts);
 }
 
-/** What the eye button covers, and whether Chrome starts with it on. */
+/** Whether Chrome starts with everything hidden. What to hide is in the eye button's own menu. */
 function hidingBlock(ctx) {
   const { prefs } = ctx;
-  const pick = (label, hint, value, options, onPick) => {
-    const select = el('select', {
-      onChange: (e) => act(ctx, () => onPick(e.target.value), 'Saved', 'saving settings'),
-    }, options.map(([id, text]) => el('option', { value: id, selected: id === value || null }, text)));
-    return el('div', { class: 'settings-line' },
-      el('div', {}, el('strong', {}, label), el('div', { class: 'dim hint' }, hint)),
-      segmented(select, options.map(([id, text]) => ({ id, label: text })), { wrap: true }).wrap);
-  };
-  return block('Hide button',
-    pick('What it hides', 'Names are programs, finding titles, notes and scope.', prefs.hideWhat,
-      [['both', 'Both'], ['amounts', 'Amounts'], ['names', 'Names']], (hideWhat) => setPrefs({ hideWhat })),
-    pick('Start hidden', 'Every time Chrome opens, until you press the eye.', prefs.startHidden ? 'on' : 'off',
-      [['on', 'On'], ['off', 'Off']], async (value) => {
-        await setHidden(prefs.hideBounties); // what is on screen now stays as it is
-        await setPrefs({ startHidden: value === 'on' });
-      }));
+  const select = el('select', {
+    onChange: (e) => act(ctx, async () => {
+      await setHiding(prefs); // what is on screen now stays as it is
+      await setPrefs({ startHidden: e.target.value === 'on' });
+    }, 'Saved', 'saving settings'),
+  },
+    el('option', { value: 'on' }, ''), el('option', { value: 'off', selected: !prefs.startHidden || null }, ''));
+  return block('Privacy',
+    el('div', { class: 'settings-line' },
+      el('div', {}, el('strong', {}, 'Start hidden'),
+        el('div', { class: 'dim hint' }, 'Hide everything each time Chrome opens. Choose what to hide with ▾ next to the eye.')),
+      segmented(select, [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]).wrap));
 }
 
 /* ------------------------------------------------------------ activities -- */
@@ -369,7 +365,7 @@ function importPreview(ctx) {
   const day = (ts) => (ts ? formatDayLong(dateKey(ts)) : '—');
   const rows = [
     ['Last entry', day(mine.lastEntryAt), day(theirs.lastEntryAt), (theirs.lastEntryAt ?? 0) < (mine.lastEntryAt ?? 0)],
-    ...[['Hours', 'focusedMs', formatDuration], ['Sessions', 'sessions', String], ['Findings', 'findings', String],
+    ...[['Hours', 'focusedMs', durationText], ['Sessions', 'sessions', String], ['Findings', 'findings', String],
       ['Programs', 'programs', String], ['Goals', 'goals', String]]
       .map(([label, key, format]) => [label, format(mine[key]), format(theirs[key]), theirs[key] < mine[key]]),
   ];

@@ -6,13 +6,11 @@
  */
 
 import {
-  el, modal, combobox, toast, reportError, programLabel, maskDetail, coverPrivate,
+  el, modal, combobox, toast, reportError, programLabel, maskDetail, coverPrivate, hides, durationText, clockText, timeText
 } from '../ui.js';
 import { STUDY_ACTIVITY } from '../../lib/models.js';
 import { knownTopics } from '../../lib/analytics.js';
-import {
-  formatDuration, formatTimeOfDay, formatClock, dateKey, sessionTimes,
-} from '../../lib/time.js';
+import { formatTimeOfDay, dateKey, sessionTimes } from '../../lib/time.js';
 import * as repo from '../../lib/repo.js';
 import * as store from '../../lib/store.js';
 import { bindDraftForm } from '../../lib/drafts.js';
@@ -69,7 +67,7 @@ export function timerBar(ctx, { study = false } = {}) {
 
   const topic = combobox({
     value: ui.topic,
-    options: knownTopics(ctx.sessions),
+    options: hides('topics') ? [] : knownTopics(ctx.sessions),
     placeholder: 'What are you studying? (optional)',
   });
   topic.input.setAttribute('aria-label', 'Study topic');
@@ -115,7 +113,7 @@ async function stopTimer(button) {
   try {
     const result = await repo.stopSession();
     if (result.discarded) toast('Too short to save — discarded', 'err');
-    else toast(`Saved ${formatDuration(result.session.durationMs)}`);
+    else toast(`Saved ${durationText(result.session.durationMs)}`);
   } catch (err) {
     reportError(err, 'stopping session');
     button.disabled = false;
@@ -127,7 +125,7 @@ export function programTimerButton(ctx, programId) {
   const { active, settings, prefs } = ctx;
   if (active?.programId === programId) {
     const stop = el('button', { class: 'btn-sm program-timer stop', title: 'Stop the timer', onClick: () => stopTimer(stop) },
-      '■ ', el('span', { class: 'mono live-clock' }, formatClock(repo.elapsedOf(active))));
+      '■ ', el('span', { class: 'mono live-clock' }, clockText(repo.elapsedOf(active))));
     return stop;
   }
   const hunting = settings.activities.filter((a) => !a.archived && a.id !== STUDY_ACTIVITY);
@@ -165,11 +163,11 @@ function runningBar(ctx) {
 
   return el('section', { class: 'panel timer-bar is-running' },
     el('span', { class: 'live-dot' }),
-    el('span', { class: 'timer-clock mono live-clock' }, formatClock(repo.elapsedOf(active))),
+    el('span', { class: 'timer-clock mono live-clock' }, clockText(repo.elapsedOf(active))),
     el('div', { class: 'timer-context truncate' },
       el('strong', {}, activityLabelOf(ctx, active.activity)),
       el('span', { class: 'dim' },
-        `${active.topic ? ` · ${active.topic}` : ''}${active.programId ? ` · ${programNameOf(ctx, active.programId)}` : ''} · since ${formatTimeOfDay(active.startTime)}`)),
+        `${active.topic && !hides('topics') ? ` · ${active.topic}` : ''}${active.programId ? ` · ${programNameOf(ctx, active.programId)}` : ''}${hides('hours') ? '' : ` · since ${formatTimeOfDay(active.startTime)}`}`)),
     el('button', { class: 'btn-ghost btn-sm', onClick: discard }, 'Discard'),
     stop);
 }
@@ -192,9 +190,9 @@ export function sessionCards(ctx, sessions, { emptyText = 'No sessions recorded'
   return el('div', { class: 'session-cards' }, sessions.map((s) => {
     const activity = activityLabelOf(ctx, s.activity);
     // The specific part leads: the target when hunting, the topic when studying.
-    const name = s.topic || (s.programId ? programNameOf(ctx, s.programId) : activity);
+    const name = (hides('topics') ? '' : s.topic) || (s.programId ? programNameOf(ctx, s.programId) : activity);
     const detail = [
-      `${formatTimeOfDay(s.startTime)} → ${formatTimeOfDay(s.endTime)}`,
+      hides('hours') ? null : `${formatTimeOfDay(s.startTime)} → ${formatTimeOfDay(s.endTime)}`,
       name === activity ? null : activity,
       s.note ? maskDetail(s.note) : null,
     ].filter(Boolean).join(' · ');
@@ -205,7 +203,7 @@ export function sessionCards(ctx, sessions, { emptyText = 'No sessions recorded'
       onClick: () => { ui.editingId = s.id; ui.creating = null; ctx.rerender(); },
     },
       el('span', { class: 'session-name truncate' }, name),
-      el('span', { class: 'session-dur mono' }, formatDuration(s.durationMs)),
+      el('span', { class: 'session-dur mono' }, durationText(s.durationMs)),
       el('span', { class: 'session-detail dim truncate' }, detail));
   }));
 }
@@ -234,16 +232,17 @@ function renderEditor(session, ctx, preset = {}) {
   const activity = el('select', { onChange: () => syncTopic() }, activityOptions(ctx, values.activity));
   const program = el('select', {}, programOptions(ctx, values.programId));
   const topic = combobox({
-    value: values.topic ?? '', options: knownTopics(ctx.sessions), placeholder: 'e.g. OAuth, Java, a course name',
+    value: values.topic ?? '', options: hides('topics') ? [] : knownTopics(ctx.sessions), placeholder: 'e.g. OAuth, Java, a course name',
   });
   const day = el('input', { type: 'date', max: dateKey(), value: session?.date ?? preset.date ?? dateKey() });
   const startValue = session ? formatTimeOfDay(session.startTime) : '';
   const endValue = session ? formatTimeOfDay(session.endTime) : '';
-  const start = el('input', { type: 'time', value: startValue });
-  const end = el('input', { type: 'time', value: endValue });
-  const note = el('input', { type: 'text', dataset: isNew ? null : { private: 'name' }, value: values.note ?? '', maxlength: '200' });
+  const secret = (kind) => (isNew ? null : { private: kind });
+  const start = el('input', { type: 'time', dataset: secret('hours'), value: startValue });
+  const end = el('input', { type: 'time', dataset: secret('hours'), value: endValue });
+  const note = el('input', { type: 'text', dataset: secret('names'), value: values.note ?? '', maxlength: '200' });
 
-  const topicField = field('Topic', topic.wrap);
+  const topicField = field('Topic', el('div', { dataset: secret('topics') }, topic.wrap));
   const syncTopic = () => { topicField.hidden = activity.value !== STUDY_ACTIVITY; };
   syncTopic();
 
@@ -279,7 +278,7 @@ function renderEditor(session, ctx, preset = {}) {
     if (times) {
       const clash = ctx.sessions.find((s) => s.id !== session?.id
         && s.startTime < times.endTime && s.endTime > times.startTime);
-      if (clash && !confirm(`This overlaps your ${formatTimeOfDay(clash.startTime)} → ${formatTimeOfDay(clash.endTime)} session, so that time would count twice. Save anyway?`)) return;
+      if (clash && !confirm(`This overlaps your ${timeText(clash.startTime)} → ${timeText(clash.endTime)} session, so that time would count twice. Save anyway?`)) return;
     }
     const patch = {
       activity: activity.value,
@@ -301,7 +300,7 @@ function renderEditor(session, ctx, preset = {}) {
   }
 
   async function remove() {
-    if (!confirm(`Delete the ${startValue} session (${formatDuration(session.durationMs)})?`)) return;
+    if (!confirm(`Delete the ${timeText(session.startTime)} session (${durationText(session.durationMs)})?`)) return;
     try {
       await repo.deleteSession(session.id);
       await draft.clear();

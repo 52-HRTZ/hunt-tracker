@@ -9,8 +9,8 @@
 
 import {
   el, clear, sectionCard, table, money, pill, toast, reportError, coarseDuration,
-  combobox, modal, programLabel, numberInput, findingTitle, hidesNames, coverPrivate, MASK, quickPicks, segmented,
-  currencyNote, maskDetail,
+  combobox, modal, programLabel, numberInput, findingTitle, coverPrivate, MASK, quickPicks, segmented,
+  currencyNote, maskDetail, hides
 } from '../ui.js';
 import {
   FINDING_STATUSES, OLD_STATUSES, SEVERITIES, VULN_TYPES, VULN_GROUPS, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
@@ -262,7 +262,7 @@ export function findingCards(ctx, list) {
           f.bounty ? money(f.bounty, f.currency) : '')),
       el('span', { class: 'finding-meta dim truncate' },
         el('span', { class: 'finding-ref mono' }, `#${f.ref}`),
-        [f.type, program].filter(Boolean).map((t) => ` · ${t}`)),
+        [hides('types') ? null : f.type, program].filter(Boolean).map((t) => ` · ${t}`)),
       el('span', { class: 'finding-line' },
         el('span', { class: 'finding-date dim', title: formatDayLong(day) },
           new Date(f.createdAt).getFullYear() === thisYear ? formatDayShort(day) : formatDayLong(day)),
@@ -333,6 +333,7 @@ function renderEditor(finding, ctx) {
   });
   const typeInput = typeCombo.input;
   const typeBoard = vulnTypeBoard(typeCombo, settings, isNew || !values.type);
+  const typeField = el('div', {}, typeCombo.wrap, typeBoard.wrap);
   const programSelect = el('select', {},
     el('option', { value: '' }, 'No program'),
     programs.map((p) => {
@@ -390,11 +391,12 @@ function renderEditor(finding, ctx) {
       statusPicker.sync();
     },
   });
-  // Privacy mode covers these three until Show is pressed, for this finding only.
+  // Privacy mode covers these until Show is pressed, for this finding only.
   if (!isNew && ui.shownId !== finding.id) {
-    titleInput.dataset.private = 'name';
-    notesInput.dataset.private = 'name';
-    bountyInput.dataset.private = 'amount';
+    titleInput.dataset.private = 'names';
+    notesInput.dataset.private = 'names';
+    bountyInput.dataset.private = 'amounts';
+    typeField.dataset.private = 'types';
   }
   draft.restore().then((restored) => {
     if (restored) toast('Restored your unsaved draft');
@@ -478,7 +480,7 @@ function renderEditor(finding, ctx) {
   const form = el('div', { class: 'editor-form finding-form' },
     el('div', { class: 'form-main' },
       field('Title', titleInput),
-      field('Bug type', el('div', {}, typeCombo.wrap, typeBoard.wrap)),
+      field('Bug type', typeField),
       field('Notes', notesInput),
       // The form no longer asks for a URL. One saved earlier is still shown.
       values.url ? el('div', { class: 'dim hint truncate' }, 'Saved link: ', savedLink(values.url)) : null),
@@ -514,7 +516,7 @@ function renderEditor(finding, ctx) {
 
 /** Only web addresses become links; anything else is shown as plain text. */
 function savedLink(url) {
-  return /^https?:\/\//i.test(url) && !hidesNames()
+  return /^https?:\/\//i.test(url) && !hides('names')
     ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url)
     : maskDetail(url);
 }
@@ -532,7 +534,8 @@ function renderHistory(finding, history, programs) {
     if (field === 'status') return STATUS_BY_ID[value]?.label ?? value;
     if (field === 'severity') return SEVERITY_BY_ID[value]?.label ?? value;
     if (field === 'programId') return programLabel(value, programs.find((p) => p.id === value)?.name);
-    if (field === 'title' && hidesNames()) return MASK;
+    if (field === 'type' && hides('types')) return MASK;
+    if (field === 'title' && hides('names')) return MASK;
     if (field === 'bounty') return money(Number(value) || 0, finding.currency);
     return String(value);
   };
@@ -567,7 +570,7 @@ function renderTimings(finding) {
 /** Every common type as a button, by family, with the user's own at the end. */
 function vulnTypeBoard(combo, settings, open) {
   const builtIn = new Set(VULN_TYPES.map((t) => t.toLowerCase()));
-  const own = vulnTypeOptions(settings).filter((t) => !builtIn.has(t.toLowerCase()));
+  const own = hides('types') ? [] : vulnTypeOptions(settings).filter((t) => !builtIn.has(t.toLowerCase()));
   const groups = [...VULN_GROUPS, ...(own.length ? [{ label: 'Yours', types: own }] : [])]
     .map((g) => ({ label: g.label, picks: quickPicks(combo, g.types) }));
   return {

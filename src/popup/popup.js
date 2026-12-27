@@ -10,7 +10,7 @@ import * as repo from '../lib/repo.js';
 import { bindDraftForm } from '../lib/drafts.js';
 // The very same component the dashboard uses, so the two cannot drift.
 import {
-  combobox, quickPicks, MASK, setProgramAliases, programLabel, setPrivacy, syncPrivacyButton, hidesAmounts,
+  combobox, quickPicks, MASK, setProgramAliases, programLabel, privacyControl, hides, durationText, clockText,
 } from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
@@ -18,7 +18,7 @@ import {
   SEVERITIES, VULN_TYPES, PLATFORMS, STUDY_ACTIVITY,
 } from '../lib/models.js';
 import {
-  formatClock, formatDuration, formatDayLong, formatTimeOfDay, dateKey, parseDateInput,
+  formatDayLong, formatTimeOfDay, dateKey, parseDateInput,
 } from '../lib/time.js';
 import { dayReport, currentStreak, convertFindings, knownTopics, quickTypes } from '../lib/analytics.js';
 
@@ -26,8 +26,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   settings: null,
-  hidden: false,
-  hideWhat: 'both',
+  prefs: null,
   programs: [],
   active: null,
   tickHandle: null,
@@ -74,7 +73,7 @@ function fillSelect(select, items, selectedValue, { placeholder = null } = {}) {
 function money(amount, currency = 'USD') {
   // Privacy mode is shared with the dashboard through prefs, so a toggle in
   // either surface masks both.
-  if (hidesAmounts()) return MASK;
+  if (hides('amounts')) return MASK;
   try {
     return new Intl.NumberFormat(undefined, {
       style: 'currency', currency, maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
@@ -114,13 +113,13 @@ async function buildTypeCombo(settings) {
     placeholder: 'Type to search or enter your own',
   });
   combo.input.id = 'fs-type';
-  typePicks = quickPicks(combo, quickTypes(await repo.listFindings(), 6));
+  typePicks = quickPicks(combo, quickTypes(hides('types') ? [] : await repo.listFindings(), 6));
   host.replaceChildren(combo.wrap, typePicks.wrap);
 }
 
 /** The study topic, suggesting the ones used before. */
 async function buildTopicCombo() {
-  const combo = combobox({ options: knownTopics(await repo.listSessions()), placeholder: 'What are you studying?' });
+  const combo = combobox({ options: hides('topics') ? [] : knownTopics(await repo.listSessions()), placeholder: 'What are you studying?' });
   combo.input.id = 'topic';
   $('topic-host').replaceChildren(combo.wrap);
 }
@@ -131,22 +130,15 @@ function syncTopicField() {
 
 /* -------------------------------------------------------------- privacy -- */
 
-function applyPrivacy({ hideBounties, hideWhat }) {
-  state.hidden = Boolean(hideBounties);
-  state.hideWhat = hideWhat;
-  setPrivacy(state.hidden, hideWhat);
-  syncPrivacyButton($('privacy-toggle'));
-}
-
-async function togglePrivacy() {
-  applyPrivacy({ hideBounties: !state.hidden, hideWhat: state.hideWhat });
+const syncPrivacy = privacyControl($('privacy'), async (choice) => {
+  state.prefs = { ...state.prefs, ...choice };
   try {
     await render();
-    await store.setHidden(state.hidden);
+    await store.setHiding(choice);
   } catch (err) {
     fail(err, 'saving privacy mode');
   }
-}
+});
 
 /* ------------------------------------------------------------ rendering -- */
 
@@ -196,8 +188,8 @@ function renderRunning() {
   const sep = document.createElement('span');
   sep.className = 'sep';
   sep.textContent = '·';
-  ctx.append(sep, activityLabel(active.activity), active.topic ? ` · ${active.topic}` : '');
-  $('running-since').textContent = `Started ${formatTimeOfDay(active.startTime)}`;
+  ctx.append(sep, activityLabel(active.activity), active.topic && !hides('topics') ? ` · ${active.topic}` : '');
+  $('running-since').textContent = hides('hours') ? '' : `Started ${formatTimeOfDay(active.startTime)}`;
   tick();
   startTicking();
 }
@@ -206,7 +198,7 @@ function tick() {
   if (!state.active) return;
   // Recomputed from the persisted timestamp on every frame — this is what makes
   // the timer survive the popup closing, the worker sleeping, or a reboot.
-  $('clock').textContent = formatClock(repo.elapsedOf(state.active));
+  $('clock').textContent = clockText(repo.elapsedOf(state.active));
 }
 
 function startTicking() {
@@ -232,7 +224,7 @@ async function renderSavedBanner() {
   banner.innerHTML = '';
   const line = document.createElement('div');
   line.className = 'ok';
-  line.textContent = `Session saved ✓  ${formatDuration(saved.durationMs)}`;
+  line.textContent = `Session saved ✓  ${durationText(saved.durationMs)}`;
   const meta = document.createElement('div');
   meta.className = 'meta';
   meta.textContent = `${formatDayLong(saved.date)} · ${activityLabel(saved.activity)} · ${programName(saved.programId)}`;
@@ -247,7 +239,7 @@ async function renderToday() {
   const allSessions = await repo.listSessions();
 
   $('today-date').textContent = formatDayLong(today);
-  $('t-time').textContent = formatDuration(report.focusedMs);
+  $('t-time').textContent = durationText(report.focusedMs);
   $('t-sessions').textContent = String(report.sessions);
   $('t-findings').textContent = String(report.findings);
   $('t-bounty').textContent = money(report.paidBounty, state.settings.defaultCurrency);
@@ -265,7 +257,7 @@ async function renderToday() {
     dot.style.background = row.color;
     const v = document.createElement('span');
     v.className = 'v';
-    v.textContent = formatDuration(row.value);
+    v.textContent = durationText(row.value);
     chip.append(dot, document.createTextNode(row.label), v);
     wrap.appendChild(chip);
   }
@@ -320,7 +312,7 @@ async function onStop() {
     if (result.discarded) {
       toast('Too short to save — discarded', 'err');
     } else {
-      toast(`Saved ${formatDuration(result.session.durationMs)}`);
+      toast(`Saved ${durationText(result.session.durationMs)}`);
     }
   } catch (err) {
     fail(err, 'stopping session');
@@ -473,7 +465,8 @@ async function boot() {
     setProgramAliases(programs);
     state.prefsProgramId = prefs.lastProgramId;
     state.prefsActivity = prefs.lastActivity;
-    applyPrivacy(prefs);
+    state.prefs = prefs;
+    syncPrivacy(prefs);
 
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
     await Promise.all([buildTypeCombo(settings), buildTopicCombo()]);
@@ -498,7 +491,6 @@ $('activity').addEventListener('change', (e) => {
   store.setPrefs({ lastActivity: e.target.value });
 });
 
-$('privacy-toggle').addEventListener('click', togglePrivacy);
 $('add-finding').addEventListener('click', openFindingSheet);
 $('fs-close').addEventListener('click', () => { $('finding-sheet').hidden = true; });
 $('fs-cancel').addEventListener('click', () => { $('finding-sheet').hidden = true; });
@@ -519,10 +511,11 @@ document.addEventListener('keydown', (e) => {
 store.onChange((changes) => {
   if ('activeSession' in changes) render().catch((err) => fail(err, 'syncing'));
   // The dashboard can flip privacy mode; follow it without a reopen.
-  if ('prefs' in changes) {
-    const next = changes.prefs.newValue ?? {};
-    if (Boolean(next.hideBounties) !== state.hidden) {
-      applyPrivacy(next);
+  if ('prefs' in changes && state.prefs) {
+    const before = String(store.hiddenKinds(state.prefs));
+    state.prefs = { ...state.prefs, ...changes.prefs.newValue };
+    if (String(store.hiddenKinds(state.prefs)) !== before) {
+      syncPrivacy(state.prefs);
       render().catch((err) => fail(err, 'syncing privacy'));
     }
   }

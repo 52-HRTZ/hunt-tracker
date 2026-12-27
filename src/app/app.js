@@ -9,13 +9,13 @@
 
 import {
   el, clear, $, $$, toast, reportError, errorPanel,
-  setPrivacy, isPrivate, syncPrivacyButton, releaseModalKeys, setProgramAliases, programLabel,
+  privacyControl, clockText, releaseModalKeys, setProgramAliases, programLabel,
 } from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
 import { convertFindings } from '../lib/analytics.js';
 import { VULN_TYPES } from '../lib/models.js';
-import { formatClock, dateKey } from '../lib/time.js';
+import { dateKey } from '../lib/time.js';
 
 import { renderDashboard } from './views/dashboard.js';
 import { renderStudy } from './views/study.js';
@@ -69,27 +69,24 @@ async function loadData() {
   state.data = await repo.loadAll();
   state.active = state.data.active;
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
-  setPrivacy(state.data.prefs.hideBounties, state.data.prefs.hideWhat);
+  syncPrivacy(state.data.prefs);
   // Aliases are derived from creation order, so they stay the same across
   // screens and renders — a chart masked today matches one masked tomorrow.
   setProgramAliases(state.data.programs);
-  syncPrivacyButton($('#privacy-toggle'));
 }
 
 /* --------------------------------------------------------------- privacy -- */
 
-async function togglePrivacy() {
-  const next = !isPrivate();
-  setPrivacy(next, state.data?.prefs.hideWhat);
-  syncPrivacyButton($('#privacy-toggle'));
+const syncPrivacy = privacyControl($('#privacy'), async (choice) => {
+  state.data.prefs = { ...state.data.prefs, ...choice };
+  syncTimerChip();
   render();
   try {
-    await store.setHidden(next);
-    if (state.data) state.data.prefs = { ...state.data.prefs, hideBounties: next };
+    await store.setHiding(choice);
   } catch (err) {
     console.warn('[bug-hunt-tracker] could not persist privacy mode', err);
   }
-}
+});
 
 async function reload() {
   await loadData();
@@ -226,7 +223,7 @@ function renderTimerChip() {
   );
   host.append(el('span', { class: 'timer-live' },
     el('span', { class: 'live-dot' }),
-    el('span', { class: 'mono', id: 'chip-clock' }, formatClock(repo.elapsedOf(state.active))),
+    el('span', { class: 'mono', id: 'chip-clock' }, clockText(repo.elapsedOf(state.active))),
     el('span', { class: 'dim' }, `· ${programName}`)));
 }
 
@@ -234,7 +231,7 @@ function startChipTicking() {
   stopChipTicking();
   state.tickHandle = setInterval(() => {
     if (!state.active) return;
-    const text = formatClock(repo.elapsedOf(state.active));
+    const text = clockText(repo.elapsedOf(state.active));
     for (const node of $$('#chip-clock, .live-clock')) node.textContent = text;
   }, 1000);
 }
@@ -271,12 +268,12 @@ async function boot() {
 
   // The popup writes the timer; mirror its state here without a page reload.
   store.onChange(async (changes) => {
-    if ('prefs' in changes) {
-      if (state.data) state.data.prefs = { ...state.data.prefs, ...changes.prefs.newValue };
-      const { hideBounties: next, hideWhat } = changes.prefs.newValue ?? {};
-      if (Boolean(next) !== isPrivate()) {
-        setPrivacy(next, hideWhat);
-        syncPrivacyButton($('#privacy-toggle'));
+    if ('prefs' in changes && state.data) {
+      const before = String(store.hiddenKinds(state.data.prefs));
+      state.data.prefs = { ...state.data.prefs, ...changes.prefs.newValue };
+      if (String(store.hiddenKinds(state.data.prefs)) !== before) {
+        syncPrivacy(state.data.prefs);
+        syncTimerChip();
         if ($('.modal-backdrop')) state.stale = true;
         else render();
       }
@@ -302,7 +299,6 @@ $('#nav').addEventListener('click', (event) => {
   if (btn) navigate(btn.dataset.view);
 });
 
-$('#privacy-toggle').addEventListener('click', togglePrivacy);
 $('#settings-open').addEventListener('click', () => showSettings());
 
 window.addEventListener('hashchange', applyHash);

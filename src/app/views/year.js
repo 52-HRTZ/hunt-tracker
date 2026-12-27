@@ -3,12 +3,12 @@
  */
 
 import {
-  el, statTile, sectionCard, table, money, num, hidesAmounts, programLabel, findingTitle,
-  deltaBadge, currencyNote,
+  el, statTile, sectionCard, table, money, num, programLabel, findingTitle,
+  deltaBadge, currencyNote, hides, durationText, MASK
 } from '../ui.js';
 import { summarize, dailySeries, monthRange, yearReview } from '../../lib/analytics.js';
 import {
-  formatDuration, formatDayLong, formatMonthLong, dateKey, dateKeyToTs, hoursOf,
+  formatDayLong, formatMonthLong, dateKey, dateKeyToTs, hoursOf,
 } from '../../lib/time.js';
 import { goalCard, openNewGoal, renderGoalDialog } from './goals.js';
 
@@ -59,7 +59,7 @@ export function renderYear(root, ctx) {
   const now = summarize({ sessions, findings, ...range });
   const before = summarize({ sessions, findings, ...lastYearRange(year) });
   const compare = (key, format) => deltaBadge(now[key], before[key], { label: String(year - 1), format });
-  const compareMoney = (key) => (hidesAmounts() ? null : compare(key, (v) => money(v, currency)));
+  const compareMoney = (key) => (hides('amounts') ? null : compare(key, (v) => money(v, currency)));
 
   const yearGoals = goals.filter((g) => g.month === String(year));
 
@@ -70,7 +70,7 @@ export function renderYear(root, ctx) {
         yearButtons(year, (next) => { ui.year = next; ctx.rerender(); }),
         el('button', { class: 'btn-primary btn-sm', onClick: () => openNewGoal(ctx, { month: String(year) }) }, '+ Yearly goal'))),
     el('div', { class: 'stat-grid' },
-      statTile('Focused Time', formatDuration(now.focusedMs), { sub: compare('focusedMs', formatDuration) }),
+      statTile('Focused Time', durationText(now.focusedMs), { sub: compare('focusedMs', durationText) }),
       statTile('Active Days', num(now.activeDays), { sub: compare('activeDays', num) }),
       statTile('Findings', num(now.findings), { sub: compare('findings', num) }),
       statTile('Reports', num(now.reports), { sub: compare('reports', num) }),
@@ -90,12 +90,12 @@ export function renderYear(root, ctx) {
     const r = yearReview(year, sessions, findings, programs);
     const amount = (v) => money(v, currency);
     const facts = [
-      ['Most focused month', r.bestMonthByTime && [formatMonthLong(r.bestMonthByTime.key), formatDuration(r.bestMonthByTime.focusedMs)]],
+      ['Most focused month', r.bestMonthByTime && [formatMonthLong(r.bestMonthByTime.key), durationText(r.bestMonthByTime.focusedMs)]],
       ['Best month for bounty', r.bestMonthByBounty && [formatMonthLong(r.bestMonthByBounty.key), amount(r.bestMonthByBounty.bounty)]],
       ['Longest streak', r.longestStreak > 0 && [`${r.longestStreak} day${r.longestStreak === 1 ? '' : 's'}`, 'in a row']],
-      ['Strongest weekday', r.bestWeekday && [WEEKDAYS[r.bestWeekday.day], formatDuration(r.bestWeekday.ms)]],
+      ['Strongest weekday', r.bestWeekday && [WEEKDAYS[r.bestWeekday.day], durationText(r.bestWeekday.ms)]],
       ['Best-paying program', r.topProgram && [programLabel(r.topProgram.id, r.topProgram.label), amount(r.topProgram.bounty)]],
-      ['Best-paying bug type', r.topType && [r.topType.label, amount(r.topType.bounty)]],
+      ['Best-paying bug type', r.topType && [hides('types') ? MASK : r.topType.label, amount(r.topType.bounty)]],
       ['Biggest bounty', r.biggestBounty && [amount(r.biggestBounty.bounty), findingTitle(r.biggestBounty)]],
     ].filter(([, fact]) => fact);
 
@@ -112,7 +112,7 @@ export function renderYear(root, ctx) {
           { label: '$/Hour', align: 'right' }],
         r.months.map((m) => [
           formatMonthLong(m.key),
-          formatDuration(m.focusedMs),
+          durationText(m.focusedMs),
           num(m.findings),
           num(m.reports),
           el('span', { class: m.bounty ? 'tone-money' : 'dim' }, amount(m.bounty)),
@@ -140,7 +140,8 @@ export function activityMap(year, sessions, ctx, {
   const days = dailySeries(sessions, [], `${year}-01-01`, `${year}-12-31`);
   const today = dateKey();
   const LIMITS = [1, 2, 4]; // hours
-  const level = (ms) => (ms > 0 ? 1 + LIMITS.filter((h) => hoursOf(ms) >= h).length : 0);
+  const hidden = hides('hours'); // then a day is only worked or not
+  const level = (ms) => (hidden && ms > 0 ? 3 : ms > 0 ? 1 + LIMITS.filter((h) => hoursOf(ms) >= h).length : 0);
   const offset = (new Date(year, 0, 1).getDay() - weekStartsOn + 7) % 7;
 
   const months = [];
@@ -151,7 +152,7 @@ export function activityMap(year, sessions, ctx, {
       months.push(el('span', { style: { gridColumn: String(column), gridRow: '1' } },
         new Date(dateKeyToTs(d.key)).toLocaleString('en-US', { month: 'short' })));
     }
-    const text = `${formatDayLong(d.key)} — ${d.focusedMs ? formatDuration(d.focusedMs) : 'nothing recorded'}`;
+    const text = `${formatDayLong(d.key)} — ${d.focusedMs ? (hidden ? 'worked' : durationText(d.focusedMs)) : 'nothing recorded'}`;
     const style = { gridColumn: String(column), gridRow: String((slot % 7) + 2) };
     // Only days with something to open are buttons, so Tab skips the rest.
     return d.focusedMs
@@ -161,7 +162,7 @@ export function activityMap(year, sessions, ctx, {
 
   return el('div', { class: tone ? `map-${tone}` : null },
     el('div', { class: 'map-scroll' }, el('div', { class: 'map-grid' }, months, cells)),
-    el('div', { class: 'map-legend dim' },
+    hidden ? null : el('div', { class: 'map-legend dim' },
       'Less', [0, 1, 2, 3, 4].map((n) => el('span', { class: `map-day level-${n}` })), 'More',
       el('span', {}, '· under 1h, 1–2h, 2–4h, over 4h')));
 }

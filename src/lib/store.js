@@ -18,16 +18,32 @@ const DEFAULT_PREFS = {
   lastProgramId: null,
   lastActivity: 'hunt',
   dashboardPeriod: 'month',
-  // Privacy mode: mask amounts and names. Time data stays visible, because the
-  // point is screenshotting your hours without showing your earnings.
+  // Privacy mode is on. (The name is from when it only hid money.)
   hideBounties: false,
-  // What that hides: 'both', 'amounts' or 'names'.
-  hideWhat: 'both',
+  // 'all' hides every kind below; 'custom' hides the ones in hideKinds.
+  hideMode: 'all',
+  hideKinds: ['amounts', 'names'],
   // Go back to hiding every time Chrome starts.
   startHidden: true,
   // How the program cards are ordered: 'recent', 'bounty' or 'perHour'.
   programsSort: 'recent',
 };
+
+/** Everything privacy mode can hide. */
+export const HIDE_KINDS = [
+  { id: 'amounts', label: 'Amounts' },
+  { id: 'names', label: 'Programs & findings' },
+  { id: 'hours', label: 'Hours' },
+  { id: 'types', label: 'Bug types' },
+  { id: 'topics', label: 'Study topics' },
+  { id: 'platforms', label: 'Platforms' },
+];
+
+/** The kinds that these preferences hide right now. */
+export function hiddenKinds({ hideBounties, hideMode, hideKinds } = {}) {
+  if (!hideBounties) return [];
+  return hideMode === 'custom' ? (hideKinds ?? []) : HIDE_KINDS.map((k) => k.id);
+}
 
 function area() {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) {
@@ -74,15 +90,15 @@ export async function getPrefs() {
   const prefs = { ...DEFAULT_PREFS, ...(await readKey(KEY_PREFS, {})) };
   if (prefs.startHidden && session()) {
     const chosen = await session().get(KEY_CHOSEN);
-    if (!chosen?.[KEY_CHOSEN]) prefs.hideBounties = true;
+    if (!chosen?.[KEY_CHOSEN]) Object.assign(prefs, { hideBounties: true, hideMode: 'all' });
   }
   return prefs;
 }
 
-/** Hide or show, until it is changed again or Chrome is restarted. */
-export async function setHidden(hidden) {
+/** Keep this choice of what to hide until it is changed again or Chrome is restarted. */
+export async function setHiding({ hideBounties, hideMode, hideKinds }) {
   await session()?.set({ [KEY_CHOSEN]: true });
-  return setPrefs({ hideBounties: hidden });
+  return setPrefs({ hideBounties, hideMode, hideKinds });
 }
 
 export async function setPrefs(patch) {

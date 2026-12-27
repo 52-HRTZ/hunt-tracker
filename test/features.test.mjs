@@ -54,6 +54,7 @@ const drafts = await import('../src/lib/drafts.js');
 const models = await import('../src/lib/models.js');
 const analytics = await import('../src/lib/analytics.js');
 const ui = await import('../src/app/ui.js');
+const store = await import('../src/lib/store.js');
 const { orderFindings, numberFindings, vulnTypeOptions } = await import('../src/app/views/findings.js');
 
 const at = (y, m, d, h = 9) => new Date(y, m - 1, d, h).getTime();
@@ -442,11 +443,26 @@ test('privacy mode masks money and restores it', () => {
   assert.ok(!ui.isPrivate());
 });
 
-test('privacy never hides time', () => {
+test('hiding everything covers hours, types and topics, but not counts', () => {
   ui.setPrivacy(true);
-  // coarseDuration and the time formatters are untouched by privacy mode.
+  assert.equal(ui.durationText(3600000), ui.MASK);
+  assert.equal(ui.clockText(3600000), ui.MASK);
+  assert.equal(ui.timeText(Date.now()), ui.MASK);
+  assert.deepEqual(ui.maskLabels([{ label: 'IDOR', value: 2 }], 'types', 'Type'), [{ label: 'Type 1', value: 2 }]);
+  // How long a program took to answer is not working time.
   assert.equal(ui.coarseDuration(3600000), '1h');
   assert.equal(ui.num(42), '42');
+  ui.setPrivacy(false);
+  assert.equal(ui.durationText(3600000), '1h 0m');
+});
+
+test('custom hiding covers only the kinds picked', () => {
+  const prefs = { hideBounties: true, hideMode: 'custom', hideKinds: ['hours'] };
+  ui.setPrivacy(store.hiddenKinds(prefs));
+  assert.equal(ui.durationText(3600000), ui.MASK);
+  assert.notEqual(ui.money(500, 'USD'), ui.MASK);
+  assert.equal(store.hiddenKinds({ ...prefs, hideMode: 'all' }).length, store.HIDE_KINDS.length);
+  assert.deepEqual(store.hiddenKinds({ ...prefs, hideBounties: false }), []);
   ui.setPrivacy(false);
 });
 

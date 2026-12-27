@@ -8,11 +8,11 @@
  */
 
 import {
-  coverPrivate, el, svgEl, money, num, toast, reportError, hidesAmounts, MASK, modal,
-  numberInput, programLabel, currencyNote, sectionCard, segmented,
+  coverPrivate, el, svgEl, money, num, toast, reportError, MASK, modal,
+  numberInput, programLabel, currencyNote, sectionCard, segmented, hides, durationText
 } from '../ui.js';
 import { GOAL_TYPES, GOAL_TYPE_BY_ID, monthKeyOf } from '../../lib/models.js';
-import { formatDuration, formatMonthLong, formatDayShort, dateKey } from '../../lib/time.js';
+import { formatMonthLong, formatDayShort, dateKey } from '../../lib/time.js';
 import { daysInMonth, monthRange, goalDeadlineEnd } from '../../lib/analytics.js';
 import {
   goalStatus, goalHistory, periodKind, periodsOf, shiftPeriod, suggestTarget, todayShare,
@@ -34,7 +34,10 @@ const STATES = {
   upcoming: { label: 'Not started', color: 'var(--text-mute)' },
 };
 
-/** An amount in the goal's own unit; money goes through the privacy mask. */
+/** True when privacy mode hides what this type of goal counts. */
+const hiddenGoal = (type) => ({ money: hides('amounts'), hours: hides('hours') }[GOAL_TYPE_BY_ID[type]?.unit] ?? false);
+
+/** An amount in the goal's own unit, through the privacy mask. */
 function formatAmount(type, value, currency) {
   const { unit, noun } = GOAL_TYPE_BY_ID[type] ?? {};
   if (unit === 'money') return money(value, currency);
@@ -42,13 +45,13 @@ function formatAmount(type, value, currency) {
     const n = Math.round(value);
     return `${num(n)} ${n === 1 ? noun : `${noun}s`}`;
   }
-  return formatDuration(Math.round(Math.max(0, value) * 60) * 60000);
+  return durationText(Math.round(Math.max(0, value) * 60) * 60000);
 }
 
 /** For estimates and gaps, where minutes and cents only add noise. */
 function formatRough(type, value, currency) {
   const whole = GOAL_TYPE_BY_ID[type]?.unit === 'hours' && value >= 10;
-  if (whole) return `${Math.round(value)}h`;
+  if (whole && !hides('hours')) return `${Math.round(value)}h`;
   return formatAmount(type, type === 'money' ? Math.round(value) : value, currency);
 }
 
@@ -91,7 +94,7 @@ export function goalCard(goal, ctx) {
   const state = STATES[p.state];
   const amount = (v) => formatAmount(goal.type, v, currency);
   const rough = (v) => formatRough(goal.type, v, currency);
-  const masked = goal.type === 'money' && hidesAmounts();
+  const masked = hiddenGoal(goal.type);
 
   const chip = p.state === 'ahead' || p.state === 'behind'
     ? `${masked ? '' : `${rough(Math.abs(p.delta))} `}${state.label}` : state.label;
@@ -224,12 +227,13 @@ export function renderGoals(root, ctx) {
 
 /** How much to hunt and study today for the running hour goals to land. */
 function todayPanel(ctx) {
+  if (hides('hours')) return null; // the bars would show how far along the day is
   const share = todayShare(ctx.goals, ctx.sessions);
   const items = [['time', 'hunting', 'var(--accent)'], ['study', 'studying', 'var(--warn)']]
     .filter(([type]) => share[type]);
   if (!items.length && !share.unrealistic) return null;
 
-  const hours = (h) => formatDuration(h * 3600000);
+  const hours = (h) => durationText(h * 3600000);
   return el('section', { class: 'panel today-panel' },
     el('div', { class: 'today-title' }, el('strong', {}, 'Today’s share'),
       share.unrealistic ? el('div', { class: 'dim' },
@@ -309,7 +313,8 @@ function renderEditor(goal, ctx, month) {
     placeholder: '100',
     title: 'Type any number, decimals allowed',
   });
-  if (goal?.type === 'money') targetInput.dataset.private = 'amount';
+  const kind = { money: 'amounts', hours: 'hours' }[GOAL_TYPE_BY_ID[goal?.type]?.unit];
+  if (kind) targetInput.dataset.private = kind;
   const daysInput = numberInput({ value: formatNumberValue(values.days), integer: true });
 
   const programSelect = el('select', {},
@@ -342,7 +347,7 @@ function renderEditor(goal, ctx, month) {
     const amount = (v) => formatAmount(type.id, v, settings.defaultCurrency);
     suggestion.append(`Before: ${past.map((p) => `${formatMonthLong(p.month).replace(/ \d{4}$/, '')} ${amount(p.done)}`).join(' · ')}`);
     // The button would put the hidden amount into the field.
-    if (type.unit !== 'money' || !hidesAmounts()) {
+    if (!hiddenGoal(type.id)) {
       suggestion.append(el('button', {
         type: 'button', class: 'btn-sm',
         onClick: () => {

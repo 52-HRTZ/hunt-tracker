@@ -482,7 +482,7 @@ await check('a goal can be edited and deleted', async () => {
 
 /* ============================================================= PRIVACY === */
 
-await check('the eye toggle masks every amount, and time stays visible', async () => {
+await check('the eye toggle masks amounts and hours, not counts', async () => {
   await page.goto(appUrl('#analytics'));
   await page.waitForSelector('.stat-grid .stat');
   await page.click('.period-btn:text("All Time")');
@@ -498,12 +498,12 @@ await check('the eye toggle masks every amount, and time stays visible', async (
   const after = await read();
   assert(after['Paid Bounty'] === '••••', `bounty not masked: ${after['Paid Bounty']}`);
   assert(after['$ / Hunting Hour'] === '••••', `rate not masked: ${after['$ / Hunting Hour']}`);
-  assert(after['Focused Time'] === before['Focused Time'], 'time must stay visible');
+  assert(after['Focused Time'] === '••••', 'hours must be hidden too');
   assert(after.Sessions === before.Sessions, 'session count must stay visible');
   assert(after.Findings === before.Findings, 'finding count must stay visible');
 });
 
-await check('money CHARTS are withheld, not just their labels', async () => {
+await check('money and hour CHARTS are withheld, not just their labels', async () => {
   await page.goto(appUrl('#analytics'));
   await page.reload();
   await page.waitForSelector('.stat-grid .stat');
@@ -514,15 +514,12 @@ await check('money CHARTS are withheld, not just their labels', async () => {
     body: n.textContent,
     bars: n.querySelectorAll('.bar-fill, .chart-svg rect').length,
   })));
-  for (const title of ['Bounty Over Time (paid)', 'Bounty by Program', 'Bounty by Type']) {
+  for (const title of ['Bounty Over Time (paid)', 'Bounty by Program', 'Bounty by Type', 'Daily Focused Hours', 'Time by Program']) {
     const p = panels.find((x) => x.title === title);
     assert(p, `panel missing: ${title}`);
     assert(/Hidden in privacy mode/.test(p.body), `${title} still drawn: ${p.body.slice(0, 80)}`);
     assert(p.bars === 0, `${title} still has ${p.bars} bars`);
   }
-  // Time charts must be untouched.
-  const timeChart = panels.find((x) => x.title === 'Daily Focused Hours');
-  assert(timeChart.bars > 0, 'time chart must stay visible');
 });
 
 await check('masking reaches the findings list, totals and goals', async () => {
@@ -1183,7 +1180,7 @@ await check('an opened finding stays covered until Show, and only that one', asy
   await showAllFindings();
   const open = async (n) => { await page.click(`.finding-row >> nth=${n}`); await page.waitForSelector('.modal .status-row'); };
   await open(0);
-  assert(await page.$$eval('.modal .covered', (ns) => ns.length) === 3, 'title, notes and bounty must be covered');
+  assert(await page.$$eval('.modal .covered', (ns) => ns.length) === 4, 'title, type, notes and bounty must be covered');
   assert(!(await page.isVisible('.modal .form-main input >> nth=0')), 'the title is visible');
   await page.click('.cover-bar button');
   assert(await page.isVisible('.modal .form-main input >> nth=0'), 'Show did not show the title');
@@ -1196,25 +1193,44 @@ await check('an opened finding stays covered until Show, and only that one', asy
   await page.keyboard.press('Escape');
 });
 
-await check('amounts and names can be hidden separately', async () => {
-  await page.goto(appUrl('#settings'));
-  await page.click('.segment:text-is("Names")');
-  await page.waitForTimeout(400);
-  await page.keyboard.press('Escape');
+await check('the menu hides everything, a custom choice, or nothing', async () => {
   await showAllFindings();
-  let text = await page.textContent('.findings-pane');
+  const pane = () => page.textContent('.findings-pane');
+  const kind = (label) => page.click(`.privacy-kinds button:text-is("${label}")`);
+  await page.click('#privacy-more');
+  await page.click('.privacy-mode:has-text("Hide everything")');
+  await page.waitForTimeout(300);
+  let text = await pane();
+  assert(/Finding #\d/.test(text) && !/\$\d|IDOR|XSS/.test(text), 'hide everything left something in the list');
+
+  await page.click('.privacy-mode:has-text("Custom")');
+  await kind('Amounts');
+  await page.waitForTimeout(300);
+  text = await pane();
   assert(/Finding #\d/.test(text) && !/••••/.test(text), 'names only: amounts must show');
-  await page.goto(appUrl('#settings'));
-  await page.click('.segment:text-is("Amounts")');
-  await page.waitForTimeout(400);
-  await page.keyboard.press('Escape');
-  text = await page.textContent('.findings-pane');
+  await kind('Amounts');
+  await kind('Programs & findings');
+  await page.waitForTimeout(300);
+  text = await pane();
   assert(!/Finding #\d/.test(text) && !/\$\d/.test(text), 'amounts only: names must show and amounts must not');
-  await page.goto(appUrl('#settings'));
-  await page.click('.segment:text-is("Both")');
-  await page.waitForTimeout(400);
-  await page.keyboard.press('Escape');
+
+  // The choice is stored, and the eye goes back to it.
+  await page.waitForTimeout(300);
+  await page.reload();
+  await page.waitForSelector('#privacy-toggle[aria-pressed="true"]');
+  assert(/Hidden: Amounts\./.test(await page.getAttribute('#privacy-toggle', 'title')), 'the custom choice was lost');
   await page.click('#privacy-toggle');
+  await page.click('#privacy-toggle');
+  assert(/Hidden: Amounts\./.test(await page.getAttribute('#privacy-toggle', 'title')), 'the eye forgot the custom choice');
+
+  // Unpicking the last kind means nothing is hidden, and the button says so.
+  await page.click('#privacy-more');
+  await kind('Amounts');
+  await page.waitForSelector('#privacy-toggle[aria-pressed="false"]');
+  await page.click('.privacy-mode:has-text("Hide everything")');
+  await page.click('.privacy-mode:has-text("Show everything")');
+  await page.keyboard.press('Escape');
+  assert(!(await page.isVisible('.privacy-menu')), 'Escape must close the menu');
 });
 
 await check('findings open from quarter to month, week and day', async () => {

@@ -41,7 +41,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Update a status or bounty | Dashboard → Findings → click the finding |
 | See a day's sessions | Dashboard → Sessions |
 | Every breakdown | Analytics |
-| Hide amounts and names (hidden at every Chrome start by default) | the eye button, in the popup too |
+| Hide everything, or only what you pick: amounts, names, hours, bug types, study topics, platforms (everything is hidden at each Chrome start by default) | the eye button and the ▾ next to it, in the popup too |
 | Settings, activities, backup and CSV | ⚙ at the top of every page |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a

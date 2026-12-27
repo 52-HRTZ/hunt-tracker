@@ -8,11 +8,11 @@
  */
 
 import {
-  el, money, num, toast, reportError, modal, programLabel, maskDetail, hidesAmounts, hidesNames, coverPrivate, segmented,
-  statTile, sectionCard, barList, currencyNote,
+  el, money, num, toast, reportError, modal, programLabel, maskDetail, coverPrivate, segmented,
+  statTile, sectionCard, barList, currencyNote, hides, durationText, maskLabels
 } from '../ui.js';
 import { PLATFORMS } from '../../lib/models.js';
-import { formatDuration, formatDayLong } from '../../lib/time.js';
+import { formatDayLong } from '../../lib/time.js';
 import { programOverview, sortPrograms, summarize, byType } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
 import * as store from '../../lib/store.js';
@@ -112,16 +112,16 @@ function programCard(ctx, row) {
     el('div', { class: 'program-head' },
       // The link covers the whole card; the buttons below sit on top of it.
       el('a', { class: 'program-name truncate', href: `#programs/${program.id}` }, programLabel(program.id, program.name)),
-      program.platform ? el('span', { class: 'dim program-platform' }, program.platform) : null),
+      program.platform && !hides('platforms') ? el('span', { class: 'dim program-platform' }, program.platform) : null),
     signals(row),
     el('div', { class: 'program-stats' },
-      stat('Focused', formatDuration(row.focusedMs)),
+      stat('Focused', durationText(row.focusedMs)),
       stat('Findings', num(row.findings)),
       stat('Bounty', money(row.bounty, currency), row.bounty ? 'tone-money' : 'dim'),
       stat('$ / hour', row.perHour != null ? money(row.perHour, currency) : '—', row.perHour ? '' : 'dim')),
     el('div', { class: 'program-weeks', title: 'Hours per week, last 12 weeks' }, row.weeks.map((ms) => el('span', {
       class: ms ? 'has-time' : null,
-      style: { height: `${ms ? Math.max(12, (ms / top) * 100) : 6}%` },
+      style: { height: `${ms ? (hides('hours') ? 50 : Math.max(12, (ms / top) * 100)) : 6}%` },
     }))),
     el('div', { class: 'program-foot' },
       el('span', { class: 'dim' }, lastWorked(row)),
@@ -132,10 +132,10 @@ function programCard(ctx, row) {
 /** Short hints on where time is paying off, and where it is not. */
 function signals(row) {
   const s = row.signals;
-  const hidden = hidesAmounts(); // these two give away what was earned
+  const hidden = hides('amounts'); // the first two give away what was earned
   const items = [
     s.best && !hidden ? ['good', 'Best $ / hour'] : null,
-    s.dryMs && !hidden ? ['warn', `${Math.floor(s.dryMs / 3600000)}h hunting ${row.paidFindings ? 'since last bounty' : 'without a bounty'}`] : null,
+    s.dryMs && !hidden && !hides('hours') ? ['warn', `${Math.floor(s.dryMs / 3600000)}h hunting ${row.paidFindings ? 'since last bounty' : 'without a bounty'}`] : null,
     s.idleDays ? ['idle', `Not touched for ${s.idleDays} days`] : null,
   ].filter(Boolean);
   return el('div', { class: 'program-signals' },
@@ -151,7 +151,7 @@ function lastWorked(row) {
 /** The program's own page, if a web address was saved. Hidden with the names. */
 function programLink(program) {
   const href = webAddress(program.url);
-  return href && !hidesNames()
+  return href && !hides('names')
     ? el('a', { class: 'program-link', href, target: '_blank', rel: 'noopener noreferrer', title: href }, 'Open ↗')
     : null;
 }
@@ -204,7 +204,7 @@ function renderProgramPage(root, ctx, row) {
         el('a', { class: 'dim', href: '#programs' }, '← Programs'),
         el('h2', { class: 'truncate' }, programLabel(program.id, program.name)),
         el('div', { class: 'dim program-sub' },
-          [program.platform, program.active ? null : 'Inactive', lastWorked(row)].filter(Boolean).join(' · '),
+          [hides('platforms') ? null : program.platform, program.active ? null : 'Inactive', lastWorked(row)].filter(Boolean).join(' · '),
           programLink(program)),
         signals(row)),
       el('div', { class: 'filter-bar' },
@@ -213,7 +213,7 @@ function renderProgramPage(root, ctx, row) {
         program.active || ctx.active?.programId === program.id ? programTimerButton(ctx, program.id) : null)),
     el('div', { class: 'fixed-body' }, el('div', { class: 'scroll-pane programs-pane' },
       el('div', { class: 'stat-grid' },
-        statTile('Focused Time', formatDuration(all.focusedMs)),
+        statTile('Focused Time', durationText(all.focusedMs)),
         statTile('Days Worked', num(all.activeDays)),
         statTile('Findings', num(all.findings)),
         statTile('Reports', num(all.reports)),
@@ -234,7 +234,7 @@ function renderProgramPage(root, ctx, row) {
         addSessionButton(ctx, '+ Add session', { programId: program.id }),
       ]),
       el('div', { class: 'grid-2' },
-        sectionCard('Bug Types Found Here', barList(byType(moneyFindings), {
+        sectionCard('Bug Types Found Here', barList(maskLabels(byType(moneyFindings), 'types', 'Type'), {
           format: (v) => num(v), emptyText: 'No findings here yet',
         })),
         sectionCard('Scope & Notes', about.length
@@ -260,7 +260,7 @@ function renderEditor(program, ctx) {
   const isNew = !program;
   const values = program ?? { name: '', url: '', platform: '', active: true, notes: '' };
 
-  const hidden = isNew ? null : { private: 'name' };
+  const hidden = isNew ? null : { private: 'names' };
 
   const nameInput = el('input', { type: 'text', value: values.name, dataset: hidden, maxlength: '80', placeholder: 'Enter target name' });
   const urlInput = el('input', { type: 'text', value: values.url, dataset: hidden, placeholder: 'https://hackerone.com/your-program' });
@@ -358,7 +358,7 @@ function renderEditor(program, ctx) {
     onClose: close,
     body: coverPrivate(el('div', { class: 'editor-form' },
       field('Name', nameInput),
-      field('Platform', platformPicker.wrap),
+      field('Platform', el('div', { dataset: isNew ? null : { private: 'platforms' } }, platformPicker.wrap)),
       field('Program page', urlInput),
       el('div', { class: 'field-row' },
         field('Payout range', payoutInput),
