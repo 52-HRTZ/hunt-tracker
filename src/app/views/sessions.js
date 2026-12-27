@@ -8,6 +8,7 @@
 import {
   el, modal, combobox, toast, reportError, programLabel, maskDetail, coverPrivate, hides, durationText, clockText, timeText
 } from '../ui.js';
+import { datePicker, timePicker } from '../picker.js';
 import { STUDY_ACTIVITY } from '../../lib/models.js';
 import { knownTopics } from '../../lib/analytics.js';
 import { formatTimeOfDay, dateKey, sessionTimes } from '../../lib/time.js';
@@ -234,12 +235,14 @@ function renderEditor(session, ctx, preset = {}) {
   const topic = combobox({
     value: values.topic ?? '', options: hides('topics') ? [] : knownTopics(ctx.sessions), placeholder: 'e.g. OAuth, Java, a course name',
   });
-  const day = el('input', { type: 'date', max: dateKey(), value: session?.date ?? preset.date ?? dateKey() });
+  const dayField = datePicker({ value: session?.date ?? preset.date ?? dateKey(), weekStartsOn: ctx.settings.weekStartsOn });
   const startValue = session ? formatTimeOfDay(session.startTime) : '';
   const endValue = session ? formatTimeOfDay(session.endTime) : '';
   const secret = (kind) => (isNew ? null : { private: kind });
-  const start = el('input', { type: 'time', dataset: secret('hours'), value: startValue });
-  const end = el('input', { type: 'time', dataset: secret('hours'), value: endValue });
+  const startField = timePicker({ value: startValue, label: 'Start' });
+  const endField = timePicker({ value: endValue, label: 'End' });
+  if (!isNew) for (const { wrap } of [startField, endField]) wrap.dataset.private = 'hours';
+  const [day, start, end] = [dayField.input, startField.input, endField.input];
   const note = el('input', { type: 'text', dataset: secret('names'), value: values.note ?? '', maxlength: '200' });
 
   const topicField = field('Topic', el('div', { dataset: secret('topics') }, topic.wrap));
@@ -318,7 +321,7 @@ function renderEditor(session, ctx, preset = {}) {
     body: coverPrivate(el('div', { class: 'editor-form' },
       el('div', { class: 'field-row' }, field('Activity', activity), field('Program', program)),
       topicField,
-      el('div', { class: 'field-row' }, field('Date', day), field('Start', start), field('End', end)),
+      el('div', { class: 'field-row' }, field('Date', dayField.wrap), field('Start', startField.wrap), field('End', endField.wrap)),
       el('div', { class: 'dim hint' }, 'An end time earlier than the start means the session ran past midnight.'),
       field('Note (optional)', note))),
     actions: [

@@ -11,8 +11,9 @@ import {
   summarize, dailySeries, seriesBounds, dayReport, activeDayKeys, currentStreak,
 } from '../../lib/analytics.js';
 import {
-  periodRange, previousRange, formatDayLong, formatDayShort, formatMonthLong, dateKey, addDays, hoursOf,
+  periodRange, previousRange, formatDayShort, formatMonthLong, dateKey, addDays, hoursOf,
 } from '../../lib/time.js';
+import { datePicker } from '../picker.js';
 import { monthKeyOf } from '../../lib/models.js';
 import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
 import { backupReminder } from './settings.js';
@@ -84,14 +85,17 @@ function dayPanels(ctx) {
   const today = dateKey();
   const report = dayReport(key, sessions, findings, settings.activities);
 
-  const days = [...new Set([today, key, ...activeDayKeys(sessions, findings)])]
-    .sort((a, b) => b.localeCompare(a));
   const nav = el('div', { class: 'day-nav' },
     key !== today ? el('button', { class: 'btn-sm', onClick: () => onDayChange(today) }, 'Today') : null,
     el('button', { class: 'btn-sm', title: 'Previous day', 'aria-label': 'Previous day', onClick: () => onDayChange(addDays(key, -1)) }, '←'),
-    el('select', {
-      class: 'day-picker', 'aria-label': 'Day', onChange: (e) => onDayChange(e.target.value),
-    }, days.map((d) => el('option', { value: d, selected: d === key || null }, formatDayLong(d)))),
+    datePicker({
+      value: key,
+      label: 'Day',
+      className: 'day-picker',
+      weekStartsOn: settings.weekStartsOn,
+      marked: new Set(activeDayKeys(sessions, findings)),
+      onChange: onDayChange,
+    }).wrap,
     el('button', {
       class: 'btn-sm', title: 'Next day', 'aria-label': 'Next day', disabled: key >= today || null, onClick: () => onDayChange(addDays(key, 1)),
     }, '→'),

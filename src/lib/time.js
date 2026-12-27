@@ -128,13 +128,13 @@ export function previousRange(period, now = Date.now(), weekStartsOn = 1) {
  */
 export function sessionTimes(dateValue, startValue, endValue) {
   const day = parseDateInput(dateValue);
-  const read = (v) => /^(\d{1,2}):(\d{2})/.exec(v ?? '');
+  const read = (v) => parseTimeInput(v)?.split(':').map(Number);
   const a = read(startValue);
   const b = read(endValue);
   if (day == null || !a || !b) return null;
   const at = (m, plusDays) => {
     const d = new Date(day);
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plusDays, +m[1], +m[2]).getTime();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plusDays, m[0], m[1]).getTime();
   };
   const startTime = at(a, 0);
   let endTime = at(b, 0);
@@ -203,7 +203,24 @@ export function hoursOf(ms) {
 }
 
 /**
- * Parse a value from <input type="date"> ("YYYY-MM-DD" or "") into an epoch-ms
+ * A typed time -> 'HH:MM', or null. Reads '9:30', '9.30', '930', '21' and
+ * '9:30 pm' as well, so nobody has to learn a format.
+ */
+export function parseTimeInput(value) {
+  const m = /^(\d{1,2})(?:[:. ]?(\d{2}))?\s*(?:([ap])\.?m\.?)?$/i.exec(String(value ?? '').trim());
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = Number(m[2] ?? 0);
+  if (m[3]) {
+    if (hour < 1 || hour > 12) return null;
+    hour = (hour % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0);
+  }
+  if (hour > 23 || minute > 59) return null;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+/**
+ * Parse the value of a date field ("YYYY-MM-DD" or "") into an epoch-ms
  * timestamp at local midnight, or null if the string is empty / invalid.
  */
 export function parseDateInput(value) {

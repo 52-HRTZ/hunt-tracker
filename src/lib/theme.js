@@ -50,7 +50,7 @@ export const PARTS = [
   },
   {
     id: 'status', label: 'Status', level: 'Intensity',
-    colors: [['st-reported', 'Reported'], ['st-triaged', 'Triaged'], ['st-duplicate', 'Duplicate'], ['st-informative', 'Informative'],
+    colors: [['st-reported', 'Reported'], ['st-triaged', 'Triaged'], ['st-pending', 'Pending Program'], ['st-duplicate', 'Duplicate'], ['st-informative', 'Informative'],
       ['st-needs-info', 'Needs more info'], ['st-na', 'N/A'], ['st-spam', 'Spam'], ['st-paid', 'Paid']],
   },
   {
@@ -69,7 +69,7 @@ const BASE = {
   chart: '#ff9f0a', study: '#ffd426', good: '#30d158', bad: '#ff8a80',
   text: '#f0f3f8', textDim: '#bcc2cc', textMute: '#a9b0bb',
   'sev-critical': '#ff7b93', 'sev-high': '#ff9f45', 'sev-medium': '#ffd426', 'sev-low': '#64b5ff', 'sev-info': '#a9b3c4',
-  'st-reported': '#aaa8ff', 'st-triaged': '#ffd426', 'st-duplicate': '#dcae84', 'st-informative': '#9fabbd',
+  'st-reported': '#aaa8ff', 'st-triaged': '#ffd426', 'st-pending': '#2dd4bf', 'st-duplicate': '#dcae84', 'st-informative': '#9fabbd',
   'st-needs-info': '#5cc8f5', 'st-na': '#ff8a80', 'st-spam': '#ec8bfb', 'st-paid': '#3ddc84',
   money: '#3ddc84', warn: '#ffd426',
   tint1: '#b86410', tint2: '#1f8f58', tint3: '#3673b8', tint4: '#7a62c8',
@@ -143,7 +143,7 @@ export const PRESETS = [
     text: '#1a1838', textDim: '#474569', textMute: '#4f4c70', money: '#066a40', warn: '#764600',
     // The shared ones are made for a dark page.
     'sev-critical': '#cd0025', 'sev-high': '#a14e00', 'sev-medium': '#786000', 'sev-low': '#0064c0', 'sev-info': '#5a6a84',
-    'st-reported': '#504cff', 'st-triaged': '#786000', 'st-duplicate': '#935c2a', 'st-informative': '#586880',
+    'st-reported': '#504cff', 'st-triaged': '#786000', 'st-pending': '#00756a', 'st-duplicate': '#935c2a', 'st-informative': '#586880',
     'st-needs-info': '#09709a', 'st-na': '#c21000', 'st-spam': '#ae07c8', 'st-paid': '#157540',
   } },
   { id: 'moonlight', label: 'Moonlight', glass: 'vivid', colors: {

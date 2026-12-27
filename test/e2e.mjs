@@ -428,10 +428,11 @@ await check('the monthly rollup lists months', async () => {
 await check('an old #day link opens the session list on the dashboard', async () => {
   await app.goto(appUrl(session.id, '#day'));
   await app.waitForSelector('.session-cards, .empty');
-  const days = await app.$$eval('.day-picker option', (ns) => ns.map((n) => n.value));
-  assert.ok(days.length > 5, 'expected several active days');
+  await app.click('.day-picker .pick-field');
+  const days = await app.$$eval('.pick-cell.is-marked', (ns) => ns.map((n) => n.dataset.key));
+  assert.ok(days.length > 5, 'expected several days with a dot');
   // Pick a seeded day (not today) which is guaranteed to have sessions.
-  await app.selectOption('.day-picker', days[1]);
+  await app.click(`.pick-cell[data-key="${days[1]}"]`);
   await app.waitForTimeout(150);
   const rows = await app.$$eval('.session-card', (ns) => ns.length);
   assert.ok(rows > 0, 'expected sessions listed for a seeded day');

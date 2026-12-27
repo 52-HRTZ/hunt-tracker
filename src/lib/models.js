@@ -31,6 +31,7 @@ export const DEFAULT_ACTIVITIES = [
 export const FINDING_STATUSES = [
   { id: 'reported', label: 'Reported', color: 'var(--st-reported)' },
   { id: 'triaged', label: 'Triaged', color: 'var(--st-triaged)' },
+  { id: 'pending', label: 'Pending Program', color: 'var(--st-pending)' },
   { id: 'duplicate', label: 'Duplicate', color: 'var(--st-duplicate)' },
   { id: 'informative', label: 'Informative', color: 'var(--st-informative)' },
   { id: 'needs-info', label: 'Needs more info', color: 'var(--st-needs-info)' },
@@ -51,7 +52,6 @@ export const OLD_STATUSES = [
   { id: 'new', label: 'New', color: old('#94a3b8') },
   { id: 'testing', label: 'Testing', color: old('#a78bfa') },
   { id: 'confirmed', label: 'Confirmed', color: old('#38bdf8') },
-  { id: 'pending', label: 'Pending Program', color: old('#2dd4bf') },
   { id: 'rejected', label: 'Rejected', color: old('#f87171') },
   { id: 'closed', label: 'Closed', color: old('#9aa6ba') },
 ];
@@ -59,7 +59,7 @@ export const OLD_STATUSES = [
 export const STATUS_BY_ID = Object.fromEntries([...FINDING_STATUSES, ...OLD_STATUSES].map((s) => [s.id, s]));
 
 /** Statuses that mean "this was submitted to the program". */
-export const REPORTED_STATUSES = [...FINDING_STATUSES.map((s) => s.id), 'pending', 'rejected', 'closed'];
+export const REPORTED_STATUSES = [...FINDING_STATUSES.map((s) => s.id), 'rejected', 'closed'];
 
 /** Statuses that mean "the program accepted it as a real issue". */
 export const ACCEPTED_STATUSES = ['triaged', 'paid', 'closed'];

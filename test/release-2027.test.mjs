@@ -9,7 +9,7 @@ import {
 import {
   shiftPeriod, goalStatus, todayShare, rollGoals, suggestTarget, goalHistory,
 } from '../src/lib/goals.js';
-import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
+import { previousRange, sessionTimes, parseTimeInput, formatMonthLong } from '../src/lib/time.js';
 import { isBackupDue, daysWithoutBackup } from '../src/lib/autobackup.js';
 import { BACKUP_KIND, buildCsv, readBackup } from '../src/lib/backup.js';
 import { makeSession, makeGoal, makeFinding, makeProgram, VULN_GROUPS, VULN_TYPES } from '../src/lib/models.js';
@@ -52,6 +52,17 @@ test('session times cross midnight and reject equal or missing times', () => {
     { startTime: at(2027, 1, 5, 23, 30), endTime: at(2027, 1, 6, 0, 45) });
   assert.equal(sessionTimes('2027-01-05', '10:00', '10:00'), null);
   assert.equal(sessionTimes('2027-01-05', '', '10:00'), null);
+  assert.equal(sessionTimes('2027-01-05', '25:00', '10:00'), null);
+});
+
+test('a typed time is read in the usual ways, and nothing else is', () => {
+  for (const [typed, expected] of [['09:30', '09:30'], ['9:30', '09:30'], ['9.30', '09:30'], ['930', '09:30'], ['2145', '21:45'],
+    ['21', '21:00'], ['9:30 pm', '21:30'], ['12am', '00:00'], [' 12:05 p.m. ', '12:05'], ['0:00', '00:00']]) {
+    assert.equal(parseTimeInput(typed), expected, typed);
+  }
+  for (const typed of ['', null, 'soon', '24:00', '9:60', '13 pm', '0am', '9:3', '12:345']) {
+    assert.equal(parseTimeInput(typed), null, String(typed));
+  }
 });
 
 test('study time is grouped by topic and drives study goals only', () => {
