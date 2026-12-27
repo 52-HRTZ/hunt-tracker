@@ -1506,6 +1506,46 @@ await check('the popup continues recent work, switches it and keeps its note', a
   await pop.close();
 });
 
+await check('a bounty typed with separators is understood, and nonsense is refused', async () => {
+  await page.goto(appUrl('#findings'));
+  await showAllFindings();
+  await page.click('.finding-row >> nth=0');
+  const bounty = '.modal .bounty-row input';
+  const original = await page.inputValue(bounty);
+  await page.fill(bounty, 'abc');
+  await page.click('.modal button:text-is("Save changes")');
+  await page.waitForSelector('.toast:has-text("Bounty must be a number")');
+  for (const [typed, stored] of [['1,250.50', '1250.5'], ['12,5', '12.5'], [original, original]]) {
+    await page.fill(bounty, typed);
+    await page.click('.modal button:text-is("Save changes")');
+    await page.waitForFunction(([q, v]) => document.querySelector(q)?.value === v, [bounty, stored]);
+  }
+  await page.keyboard.press('Escape');
+});
+
+await check('a program in a goal or a running timer is kept, and a vanished one is not saved', async () => {
+  const r = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const db = await import('./../lib/db.js');
+    const store = await import('./../lib/store.js');
+    const refusal = (id) => repo.deleteProgram(id).then(() => null, (err) => err.message);
+    const program = await repo.saveProgram({ name: 'Short lived' });
+    const goal = await repo.saveGoal({ type: 'time', month: '2027-01', target: 5, programId: program.id });
+    const withGoal = await refusal(program.id);
+    await repo.deleteGoal(goal.id);
+    const active = await repo.startSession({ programId: program.id, activity: 'hunt', remember: false });
+    const running = await refusal(program.id);
+    await store.setActiveSession({ ...active, startTime: active.startTime - 5 * 60_000 });
+    await db.remove('programs', program.id); // what an import or erase does
+    const { session } = await repo.stopSession();
+    await repo.deleteSession(session.id);
+    return { withGoal, running, programId: session.programId };
+  });
+  assert(/1 goal/.test(r.withGoal), `deleted under a goal: ${r.withGoal}`);
+  assert(/running timer/.test(r.running), `deleted under the timer: ${r.running}`);
+  assert(r.programId === null, 'the session points at a program that is gone');
+});
+
 await check('quarterly goals, new measures and a suggested target', async () => {
   await page.evaluate(async () => {
     const repo = await import('./../lib/repo.js');

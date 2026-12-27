@@ -45,7 +45,8 @@ function formatAmount(type, value, currency) {
     const n = Math.round(value);
     return `${num(n)} ${n === 1 ? noun : `${noun}s`}`;
   }
-  return durationText(Math.round(Math.max(0, value) * 60) * 60000);
+  // To the millisecond, so the same hours never read a minute apart on two pages.
+  return durationText(Math.round(Math.max(0, value) * 3600000));
 }
 
 /** For estimates and gaps, where minutes and cents only add noise. */
@@ -93,6 +94,9 @@ export function goalCard(goal, ctx) {
   const type = GOAL_TYPE_BY_ID[goal.type];
   const state = STATES[p.state];
   const amount = (v) => formatAmount(goal.type, v, currency);
+  // Counted from the whole minutes shown as done, so that done + left = target.
+  const left = type?.unit === 'hours'
+    ? p.target - Math.floor(Math.round(p.done * 3600000) / 60000) / 60 : p.remaining;
   const rough = (v) => formatRough(goal.type, v, currency);
   const masked = hiddenGoal(goal.type);
 
@@ -102,7 +106,7 @@ export function goalCard(goal, ctx) {
 
   const outlook = {
     reached: p.daysLeft ? `Done with ${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'} to spare` : 'Done',
-    missed: `${amount(p.remaining)} short`,
+    missed: `${amount(left)} short`,
     upcoming: `Starts ${formatDayShort(dateKey(p.from))}`,
   }[p.state] ?? (p.projected != null ? `At this pace: ${rough(p.projected)} by ${deadline}` : `Until ${deadline}`);
 
@@ -129,7 +133,7 @@ export function goalCard(goal, ctx) {
       el('div', { class: 'goal-line' },
         el('strong', { class: goal.type === 'money' ? 'tone-money' : null }, amount(p.done)),
         el('span', { class: 'dim' }, ` of ${amount(p.target)}`),
-        p.remaining > 0 && p.daysLeft ? el('span', { class: 'dim' }, ` · ${amount(p.remaining)} left`) : null),
+        p.remaining > 0 && p.daysLeft ? el('span', { class: 'dim' }, ` · ${amount(left)} left`) : null),
       el('div', { class: 'goal-foot' },
         el('span', { class: 'dim truncate goal-outlook' }, outlook,
           p.pace && p.state !== 'upcoming' && !masked ? ` · needs ${formatPace(goal.type, p.pace, currency)}` : null),

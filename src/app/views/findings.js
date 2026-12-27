@@ -18,6 +18,7 @@ import {
 import { formatDayLong, formatDayShort, dateKey, dateKeyToTs, monthKey, parseDateInput } from '../../lib/time.js';
 import { reportedAt, triagedAt, paidAtOf, sumMoney, findingsCalendar } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
+import { validateNumber } from '../../lib/numbers.js';
 import { bindDraftForm } from '../../lib/drafts.js';
 
 const FIELD_LABELS = {
@@ -412,12 +413,14 @@ function renderEditor(finding, ctx) {
   async function save() {
     const title = titleInput.value.trim();
     if (!title) { toast('A title is required', 'err'); titleInput.focus(); return; }
+    const bounty = validateNumber(bountyInput.value, { required: !/^\s*$/.test(bountyInput.value), label: 'Bounty' });
+    if (!bounty.ok) { toast(bounty.error, 'err'); bountyInput.focus(); return; }
     const patch = {
       title,
       type: typeInput.value.trim(),
       programId: programSelect.value || null,
       severity: severitySelect.value,
-      bounty: Math.max(0, Number(bountyInput.value) || 0),
+      bounty: bounty.value ?? 0,
       currency: currencySelect.value,
       notes: notesInput.value,
     };

@@ -44,16 +44,19 @@ export async function saveProgram(input) {
 
 /**
  * Programs are permanent entities, so deletion is deliberately conservative:
- * a program that any session or finding points at can only be deactivated,
+ * a program that any session, finding or goal points at can only be deactivated,
  * never removed — otherwise historical analytics would silently lose a label.
  */
 export async function deleteProgram(id) {
   const sessions = await db.getAllByIndex(db.STORE.SESSIONS, 'programId', IDBKeyRange.only(id));
   const findings = await db.getAllByIndex(db.STORE.FINDINGS, 'programId', IDBKeyRange.only(id));
-  if (sessions.length || findings.length) {
-    const err = new Error(
-      `In use by ${sessions.length} session(s) and ${findings.length} finding(s). Set it to inactive instead.`,
-    );
+  const goals = await db.getAllByIndex(db.STORE.GOALS, 'programId', IDBKeyRange.only(id));
+  const running = (await store.getActiveSession())?.programId === id;
+  if (sessions.length || findings.length || goals.length || running) {
+    const uses = [[sessions.length, 'session'], [findings.length, 'finding'], [goals.length, 'goal']]
+      .filter(([n]) => n).map(([n, noun]) => `${n} ${noun}${n === 1 ? '' : 's'}`);
+    if (running) uses.push('the running timer');
+    const err = new Error(`In use by ${uses.join(', ')}. Set it to inactive instead.`);
     err.code = 'PROGRAM_IN_USE';
     throw err;
   }
@@ -112,7 +115,8 @@ export async function stopSession({ note = null } = {}) {
 
   const session = makeSession({
     id: active.id,
-    programId: active.programId,
+    // Importing or erasing data while the timer runs can take its program away.
+    programId: (await getProgram(active.programId))?.id ?? null,
     activity: active.activity,
     startTime: active.startTime,
     endTime,

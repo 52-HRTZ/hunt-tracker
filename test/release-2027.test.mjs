@@ -38,10 +38,10 @@ test('foreign bounties convert at the user\'s rate and never add at face value',
 });
 
 test('the previous period stops at the same point as this one', () => {
-  const now = at(2027, 5, 10, 12);
+  const now = at(2027, 8, 10, 12);
   const prev = previousRange('month', now);
-  assert.equal(prev.from, at(2027, 4, 1));
-  assert.equal(prev.to, at(2027, 4, 10, 12));
+  assert.equal(prev.from, at(2027, 7, 1));
+  assert.equal(prev.to, at(2027, 7, 10, 12));
   // March 31 has no counterpart in February: clamp to the whole month.
   assert.equal(previousRange('month', at(2027, 3, 31, 12)).to, at(2027, 3, 1));
   assert.equal(previousRange('all', now), null);
@@ -281,7 +281,7 @@ test('goal history has a row per measure and counts only finished months', () =>
 });
 
 test('a backup is due weekly, and a failed try waits a day', () => {
-  const now = at(2027, 3, 20);
+  const now = at(2027, 1, 20);
   const ago = (days) => now - days * 86400000;
   assert.equal(isBackupDue({ auto: true }, now), true);
   assert.equal(isBackupDue({ auto: false }, now), false);
@@ -289,7 +289,7 @@ test('a backup is due weekly, and a failed try waits a day', () => {
   assert.equal(isBackupDue({ auto: true, lastAt: ago(8) }, now), true);
   assert.equal(isBackupDue({ auto: true, lastAt: ago(8), triedAt: ago(0.5) }, now), false);
 
-  const data = { sessions: [session(at(2027, 3, 1), 60)], findings: [] };
+  const data = { sessions: [session(at(2027, 1, 1), 60)], findings: [] };
   assert.equal(daysWithoutBackup({}, data, now), 19, 'with no backup, count from the first entry');
   assert.equal(daysWithoutBackup({ lastAt: ago(3) }, data, now), 3);
   assert.equal(daysWithoutBackup({}, { sessions: [], findings: [] }, now), 0);
