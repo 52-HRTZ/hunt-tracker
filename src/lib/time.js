@@ -101,6 +101,48 @@ export function periodRange(period, now = Date.now(), weekStartsOn = 1) {
   }
 }
 
+const PREVIOUS_LABELS = {
+  today: 'yesterday', week: 'last week', month: 'last month', quarter: 'last quarter', year: 'last year',
+};
+
+/**
+ * The period before this one, cut off at the same point: on the 10th, "last
+ * month" means its first ten days. Comparing a part-finished month with a whole
+ * one would always look like a drop. null for "all", which has no predecessor.
+ */
+export function previousRange(period, now = Date.now(), weekStartsOn = 1) {
+  if (!PREVIOUS_LABELS[period]) return null;
+  const current = periodRange(period, now, weekStartsOn);
+  const { from } = periodRange(period, current.from - 1, weekStartsOn);
+  return {
+    from,
+    to: Math.min(from + (now - current.from), current.from),
+    label: PREVIOUS_LABELS[period],
+  };
+}
+
+/**
+ * A local date plus 'HH:MM' start and end -> timestamps. An end earlier than
+ * the start means the session ran past midnight. null when anything is missing
+ * or the two times are equal.
+ */
+export function sessionTimes(dateValue, startValue, endValue) {
+  const day = parseDateInput(dateValue);
+  const read = (v) => /^(\d{1,2}):(\d{2})/.exec(v ?? '');
+  const a = read(startValue);
+  const b = read(endValue);
+  if (day == null || !a || !b) return null;
+  const at = (m, plusDays) => {
+    const d = new Date(day);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plusDays, +m[1], +m[2]).getTime();
+  };
+  const startTime = at(a, 0);
+  let endTime = at(b, 0);
+  if (endTime === startTime) return null;
+  if (endTime < startTime) endTime = at(b, 1);
+  return { startTime, endTime };
+}
+
 /** 5_100_000 -> '1h 25m'. The house format for durations. */
 export function formatDuration(ms) {
   if (!ms || ms < 0) ms = 0;
@@ -149,10 +191,11 @@ export function formatDayShort(key) {
   return `${MONTHS[m - 1].slice(0, 3)} ${d}`;
 }
 
-/** '2026-09' -> 'September 2026' */
+/** '2026-09' -> 'September 2026', '2026-Q3' -> 'Q3 2026'; a bare year stays a year. */
 export function formatMonthLong(key) {
+  if (key.includes('Q')) return key.split('-').reverse().join(' ');
   const [y, m] = key.split('-').map(Number);
-  return `${MONTHS[m - 1]} ${y}`;
+  return m ? `${MONTHS[m - 1]} ${y}` : String(y);
 }
 
 export function hoursOf(ms) {

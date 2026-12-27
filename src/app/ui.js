@@ -6,13 +6,22 @@
  * value is being small. Bars and sparklines are a few lines of SVG anyway.
  */
 
+import { unconvertedTotals } from '../lib/analytics.js';
+import { HIDE_KINDS, hiddenKinds } from '../lib/store.js';
+import { formatClock, formatDuration, formatTimeOfDay } from '../lib/time.js';
+
 /** Create an element. Children may be nodes or strings; text is never parsed as HTML. */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'class') node.className = value;
-    else if (key === 'style' && typeof value === 'object') Object.assign(node.style, value);
+    else if (key === 'style' && typeof value === 'object') {
+      for (const [prop, v] of Object.entries(value)) {
+        if (prop.startsWith('--')) node.style.setProperty(prop, v); // custom properties need the setter
+        else node.style[prop] = v;
+      }
+    }
     else if (key === 'dataset') Object.assign(node.dataset, value);
     else if (key.startsWith('on') && typeof value === 'function') {
       node.addEventListener(key.slice(2).toLowerCase(), value);
@@ -58,10 +67,11 @@ export function $$(sel, root = document) {
 
 /* --------------------------------------------------------------- privacy -- */
 
-/** The mask shown in place of every amount while privacy mode is on. */
+/** The mask shown in place of everything privacy mode hides. */
 export const MASK = '\u2022\u2022\u2022\u2022';
 
-let privacyOn = false;
+// The kinds hidden right now; see HIDE_KINDS.
+let hiding = new Set();
 
 /**
  * Stable aliases for program names, so a screenshot taken in privacy mode is
@@ -88,33 +98,151 @@ export function aliasFor(programId) {
  */
 export function programLabel(programId, fallbackName = null, { noneLabel = 'No program' } = {}) {
   if (!programId) return noneLabel;
-  if (privacyOn) return aliasFor(programId);
+  if (hides('names')) return aliasFor(programId);
   return fallbackName ?? 'Deleted program';
+}
+
+/** A finding's title names the bug, so privacy mode shows its number instead. */
+export function findingTitle(finding) {
+  return hides('names') ? `Finding #${finding.ref}` : finding.title;
 }
 
 /** Mask a URL, domain or scope string while privacy mode is on. */
 export function maskDetail(text) {
-  if (!privacyOn) return text;
+  if (!hides('names')) return text;
   return text ? MASK : text;
 }
 
 /**
- * Privacy mode is enforced HERE, in the one function every view uses to render
- * money. Gating the formatter rather than each call site means a new money
- * readout cannot forget to respect it — and time formatting is untouched, so
- * hours stay screenshot-able.
+ * Privacy mode is enforced HERE, in the functions every view uses to render
+ * money, names and time. Gating the formatter rather than each call site means
+ * a new readout cannot forget to respect it.
  */
-export function setPrivacy(on) {
-  privacyOn = Boolean(on);
-  return privacyOn;
+export function setPrivacy(kinds) {
+  hiding = new Set(Array.isArray(kinds) ? kinds : (kinds ? HIDE_KINDS.map((k) => k.id) : []));
+  return isPrivate();
 }
 
-export function isPrivate() {
-  return privacyOn;
+export const hides = (kind) => hiding.has(kind);
+export const isPrivate = () => hiding.size > 0;
+
+/** Worked time and clock times, for display. Files and form values use lib/time.js. */
+export const durationText = (ms) => (hides('hours') ? MASK : formatDuration(ms));
+export const clockText = (ms) => (hides('hours') ? MASK : formatClock(ms));
+export const timeText = (ts) => (hides('hours') ? MASK : formatTimeOfDay(ts));
+
+/** Swap the labels of a list of bug types or topics for "Type 1", "Type 2"... */
+export function maskLabels(rows, kind, noun) {
+  return hides(kind) ? rows.map((r, i) => ({ ...r, label: `${noun} ${i + 1}` })) : rows;
+}
+
+/** Stands in for a chart whose shape would give the hidden thing away. */
+export const hiddenNote = () => el('div', { class: 'empty' }, 'Hidden in privacy mode');
+
+/**
+ * The eye button and its menu: show everything, hide everything, or pick. The
+ * eye itself switches between showing and the way of hiding used last.
+ * `onChange` gets { hideBounties, hideMode, hideKinds }. Returns sync(prefs).
+ */
+export function privacyControl(host, onChange) {
+  let prefs = null;
+  const eye = el('button', {
+    id: 'privacy-toggle', class: 'privacy-btn', type: 'button',
+    onClick: () => change({ hideBounties: !isPrivate() }),
+  });
+  const more = el('button', {
+    id: 'privacy-more', class: 'privacy-btn', type: 'button', title: 'Choose what to hide',
+    'aria-label': 'Choose what to hide', 'aria-expanded': 'false', onClick: () => open(menu.hidden),
+  }, '▾');
+  const menu = el('div', { class: 'privacy-menu', hidden: true });
+  host.replaceChildren(eye, more, menu);
+
+  function open(on) {
+    menu.hidden = !on;
+    more.setAttribute('aria-expanded', String(on));
+  }
+  document.addEventListener('click', (e) => { if (!e.composedPath().includes(host)) open(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') open(false); });
+
+  function change(patch) {
+    if (!prefs) return;
+    const next = { hideBounties: prefs.hideBounties, hideMode: prefs.hideMode, hideKinds: prefs.hideKinds, ...patch };
+    // Hiding with nothing picked would claim "Hidden" over a page that shows all.
+    if (next.hideBounties && next.hideMode === 'custom' && !next.hideKinds.length) {
+      if ('hideKinds' in patch) next.hideBounties = false;
+      else next.hideKinds = ['amounts', 'names'];
+    }
+    sync({ ...prefs, ...next });
+    onChange(next);
+  }
+
+  function sync(next) {
+    prefs = next;
+    const kinds = hiddenKinds(prefs);
+    setPrivacy(kinds);
+    const on = isPrivate();
+    const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' };
+    eye.replaceChildren(
+      svgEl('svg', { viewBox: '0 0 24 24', width: 17, height: 17, 'aria-hidden': 'true' },
+        svgEl('path', { d: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z', 'stroke-linejoin': 'round', ...line }),
+        svgEl('circle', { cx: 12, cy: 12, r: 2.8, ...line }),
+        on ? svgEl('path', { d: 'M4 20 20 4', ...line }) : null),
+      on ? 'Hidden' : '');
+    eye.classList.toggle('is-on', on);
+    eye.setAttribute('aria-pressed', String(on));
+    const listed = HIDE_KINDS.filter((k) => kinds.includes(k.id)).map((k) => k.label).join(', ');
+    eye.title = on ? `Hidden: ${listed}. Click to show` : 'Hide';
+    eye.setAttribute('aria-label', eye.title);
+
+    const mode = on ? prefs.hideMode : 'show';
+    const choice = (id, label, detail, patch) => el('button', {
+      type: 'button', class: `privacy-mode${mode === id ? ' is-on' : ''}`, 'aria-pressed': String(mode === id),
+      onClick: () => change(patch),
+    }, el('strong', {}, label), el('span', { class: 'dim' }, detail));
+    menu.replaceChildren(
+      choice('show', 'Show everything', 'Nothing is hidden', { hideBounties: false }),
+      choice('all', 'Hide everything', 'Money, names, hours, types, topics, platforms', { hideBounties: true, hideMode: 'all' }),
+      choice('custom', 'Custom', 'Pick what to hide', { hideBounties: true, hideMode: 'custom' }),
+      mode === 'custom' ? el('div', { class: 'privacy-kinds' }, HIDE_KINDS.map(({ id, label }) => el('button', {
+        type: 'button', class: `quick-pick${kinds.includes(id) ? ' is-on' : ''}`, 'aria-pressed': String(kinds.includes(id)),
+        onClick: () => change({ hideKinds: kinds.includes(id) ? kinds.filter((k) => k !== id) : [...kinds, id] }),
+      }, label))) : '');
+  }
+  return sync;
+}
+
+/**
+ * Cover the private fields of a form until Show is pressed. A field says what
+ * it holds with data-private and a kind, e.g. "amounts". Returns the same body.
+ */
+export function coverPrivate(body, onShow = null) {
+  const covered = $$('[data-private]', body)
+    .filter((node) => hides(node.dataset.private));
+  if (!covered.length) return body;
+  const masks = covered.map((node) => {
+    const mask = el('div', { class: 'covered dim' }, MASK);
+    node.hidden = true;
+    node.after(mask);
+    return mask;
+  });
+  const bar = el('div', { class: 'cover-bar' },
+    el('span', {}, 'Private details are hidden'),
+    el('button', {
+      type: 'button',
+      class: 'btn-sm',
+      onClick: () => {
+        for (const node of covered) node.hidden = false;
+        for (const mask of masks) mask.remove();
+        bar.remove();
+        onShow?.();
+      },
+    }, 'Show'));
+  body.prepend(bar);
+  return body;
 }
 
 export function money(amount, currency = 'USD', { compact = false, force = false } = {}) {
-  if (privacyOn && !force) return MASK;
+  if (hides('amounts') && !force) return MASK;
   const value = Number(amount) || 0;
   try {
     return new Intl.NumberFormat(undefined, {
@@ -153,6 +281,44 @@ export function coarseDuration(ms) {
 
 /* ---------------------------------------------------------------- pieces -- */
 
+const PERIODS = [
+  { id: 'today', label: 'Today' },
+  { id: 'week', label: 'This Week' },
+  { id: 'month', label: 'This Month' },
+  { id: 'quarter', label: 'This Quarter' },
+  { id: 'year', label: 'This Year' },
+  { id: 'all', label: 'All Time' },
+];
+
+/** The period filter shared by the Dashboard, Study and Analytics. */
+export function periodBar({ period, onPeriodChange }) {
+  return el('div', { class: 'period-bar' },
+    PERIODS.map((p) => el('button', {
+      class: `period-btn${p.id === period ? ' is-active' : ''}`,
+      onClick: () => onPeriodChange(p.id),
+    }, p.label)));
+}
+
+/** "▲ 12% vs last month". The exact earlier value is in the tooltip. */
+export function deltaBadge(value, before, { label, format = String }) {
+  if (format(before) === MASK) return null; // a percentage would still tell
+  if (!before) return el('span', { class: 'dim' }, `no data for ${label}`);
+  const change = Math.round((((value ?? 0) - before) / before) * 100);
+  const tone = change > 0 ? 'delta-up' : (change < 0 ? 'delta-down' : 'dim');
+  const mark = change > 0 ? '▲' : (change < 0 ? '▼' : '=');
+  return el('span', { title: `${format(before)} by the same point in ${label}` },
+    el('span', { class: tone }, `${mark} ${Math.abs(change)}%`), ` vs ${label}`);
+}
+
+/** Says which amounts a total leaves out, or null when it leaves out none. */
+export function currencyNote(findings, { from, to }, options) {
+  const missing = unconvertedTotals(findings, from, to, options);
+  if (!missing.length) return null;
+  return el('div', { class: 'currency-note' },
+    `Not included in these totals: ${missing.map((m) => money(m.amount, m.currency)).join(' + ')}. `,
+    el('a', { href: '#settings/general' }, 'Set an exchange rate'));
+}
+
 /** A headline number with a caption, and an optional sub-line. */
 export function statTile(label, value, { sub = null, tone = null, title = null } = {}) {
   return el('div', { class: 'stat', title },
@@ -184,7 +350,7 @@ export function barList(rows, { format = (v) => v, colorOf = null, emptyText = '
           class: 'bar-fill',
           style: {
             width: `${Math.max(row.value > 0 ? 2 : 0, (row.value / max) * 100)}%`,
-            background: (colorOf?.(row) ?? row.color ?? 'var(--accent)'),
+            background: (colorOf?.(row) ?? row.color ?? 'var(--chart)'),
           },
         })),
       el('div', { class: 'bar-value mono' }, format(row.value, row)),
@@ -196,7 +362,7 @@ export function barList(rows, { format = (v) => v, colorOf = null, emptyText = '
  * <title> for hover — enough for "which day did I actually work?".
  */
 export function columnChart(points, {
-  height = 132, format = (v) => String(v), color = 'var(--accent)', emptyText = 'No data in this period',
+  height = 132, format = (v) => String(v), color = 'var(--chart)', emptyText = 'No data in this period',
 } = {}) {
   if (!points.length) return el('div', { class: 'empty' }, emptyText);
   const max = Math.max(...points.map((p) => p.value), 0);
@@ -207,7 +373,7 @@ export function columnChart(points, {
   const gap = n > 120 ? 0.5 : n > 60 ? 1 : 2;
   const slot = width / n;
   const barW = Math.max(1, slot - gap);
-  const plotH = height - 18;
+  const plotH = height - 2;
 
   const bars = points.map((p, i) => {
     const h = p.value > 0 ? Math.max(2, (p.value / max) * plotH) : 0;
@@ -228,19 +394,28 @@ export function columnChart(points, {
       }, svgEl('title', {}, `${p.label} — ${format(p.value, p)}`)));
   });
 
-  return el('div', { class: 'chart' },
-    svgEl('svg', {
+  const gridLine = (y) => svgEl('line', {
+    x1: 0, y1: y, x2: width, y2: y, stroke: 'var(--line-soft)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke',
+  });
+
+  const svg = svgEl('svg', {
       viewBox: `0 0 ${width} ${height}`,
       preserveAspectRatio: 'none',
       class: 'chart-svg',
       role: 'img',
       'aria-label': `Chart with ${n} points, maximum ${format(max)}`,
     },
+      // Half of a single finding means nothing, so counts of 1 get no middle line.
+      gridLine(0.5), max > 1 ? gridLine(plotH / 2) : null,
       svgEl('line', { x1: 0, y1: plotH, x2: width, y2: plotH, stroke: 'var(--line)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }),
-      bars),
+      bars);
+
+  return el('div', { class: 'chart' },
+    el('div', { class: 'chart-plot' },
+      el('div', { class: 'chart-scale dim' }, el('span', {}, format(max)), el('span', {}, '0')),
+      svg),
     el('div', { class: 'chart-axis dim' },
       el('span', {}, points[0].label),
-      el('span', {}, `peak ${format(max)}`),
       el('span', {}, points[n - 1].label)));
 }
 
@@ -299,14 +474,16 @@ export function errorPanel(context, err) {
  * native select cannot accept free text and its dropdown cannot be themed on
  * every platform — which is exactly the white-on-dark clash this replaces.
  *
- * Returns { wrap, input } — `wrap` goes in the DOM, `input` holds the value.
+ * Returns { wrap, input, pick } — `wrap` goes in the DOM, `input` holds the
+ * value, `pick(value)` sets it as if it had been chosen from the list.
  */
 export function combobox({
   value = '',
   options = [],
   placeholder = '',
   onChange = null,
-  maxVisible = 8,
+  maxVisible = 60,
+  openOnFocus = true,
 } = {}) {
   const input = el('input', {
     type: 'text',
@@ -422,10 +599,10 @@ export function combobox({
     place();
   };
 
-  input.addEventListener('focus', open);
+  if (openOnFocus) input.addEventListener('focus', open);
   // Clicking an already-focused field fires no focus event, so without this a
   // menu closed by Enter or Escape could not be reopened by clicking.
-  input.addEventListener('click', open);
+  if (openOnFocus) input.addEventListener('click', open);
   input.addEventListener('input', open);
   input.addEventListener('blur', () => setTimeout(close, 120));
   input.addEventListener('keydown', (e) => {
@@ -435,7 +612,56 @@ export function combobox({
     else if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); close(); }
   });
 
-  return { wrap, input };
+  return { wrap, input, pick: commit };
+}
+
+/**
+ * One-click choices under a combobox. Returns { wrap, sync }; call sync() after
+ * setting the input from code, since that fires no event.
+ */
+export function quickPicks(combo, choices) {
+  const buttons = choices.map((choice) => el('button', {
+    type: 'button', class: 'quick-pick', 'aria-pressed': 'false', onClick: () => combo.pick(choice),
+  }, choice));
+  const sync = () => {
+    const value = combo.input.value.trim().toLowerCase();
+    buttons.forEach((b, i) => {
+      const on = choices[i].toLowerCase() === value;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  };
+  combo.input.addEventListener('input', sync);
+  sync();
+  return { wrap: el('div', { class: 'quick-picks' }, buttons), sync };
+}
+
+/**
+ * A row of buttons in place of a dropdown with a few options. The select stays
+ * as the hidden field that holds the value, so drafts and saving are unchanged.
+ * Call sync() after setting the select from code. With `clearable`, clicking the
+ * picked button again goes back to the select's empty option.
+ */
+export function segmented(select, items, { clearable = false, wrap = false } = {}) {
+  select.hidden = true;
+  const buttons = items.map((item) => el('button', {
+    type: 'button',
+    class: 'segment',
+    style: { '--tone': item.color },
+    title: item.title ?? item.label,
+    onClick: () => {
+      select.value = clearable && select.value === item.id ? '' : item.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      sync();
+    },
+  }, item.label));
+  const sync = () => buttons.forEach((b, i) => {
+    const on = items[i].id === select.value;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  sync();
+  return { wrap: el('div', {}, select, el('div', { class: `segments${wrap ? ' segments-wrap' : ''}` }, buttons)), sync };
 }
 
 /* --------------------------------------------------------------- modal -- */

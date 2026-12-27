@@ -7,21 +7,27 @@ and monthly rollups, `$`/focused hour, hours per finding, time-to-triage — is
 derived from that raw data automatically. No backend, no account, no cloud:
 all data lives in this browser profile's IndexedDB.
 
-```
-BUG HUNT TRACKER              HUNTING                Session saved ✓
-Program  [ Target  ▼ ]      01:42:31               1h 42m
-Activity [ Hunt      ▼ ]      Target · Hunt         September 6
-                                                     [ START AGAIN ]
-        START                     STOP
-```
+![The Study page and the popup of a fresh install, in the 52_hz theme](docs/hero.png)
+
+- **One-tap timer** in the popup, with a live clock on the toolbar badge.
+- **Programs, findings, study time and goals**, each on its own page, with a map of the whole year.
+- **15 ready themes** in four glass styles, and every colour can be changed.
+- **Privacy mode** hides amounts, names and hours before you share your screen.
+- **Automatic weekly backup** to a file on your own computer.
+
+![Six of the ready themes](docs/themes.png)
 
 ## Install (unpacked)
 
-1. Open `chrome://extensions`
-2. Enable **Developer mode** (top right)
-3. Click **Load unpacked**
-4. Select the `bug-hunt-tracker/` directory (the one containing `manifest.json`)
-5. Pin the extension so the toolbar icon — and the running-timer badge — stays visible
+1. On GitHub, click **Code → Download ZIP** and unzip it, or clone the repository
+2. Open `chrome://extensions` (Chrome 111 or newer)
+3. Enable **Developer mode** (top right)
+4. Click **Load unpacked**
+5. Select the unzipped folder, the one containing `manifest.json`
+6. Pin the extension so the toolbar icon — and the running-timer badge — stays visible
+
+To update, replace the files in that same folder and press **Reload** on the
+extension's card. Your data stays, but save a backup first (⚙ → **Backup & export**).
 
 There is no build step. The source is plain ES modules; what you load is what runs.
 
@@ -29,16 +35,27 @@ There is no build step. The source is plain ES modules; what you load is what ru
 
 | Action | Where |
 | --- | --- |
-| Start / stop a session | Popup (`Space` also toggles it) |
+| Start / stop a session | Popup (`Space` also toggles it), or the Dashboard |
+| Go back to recent work in one click | **Continue** at the top of the popup |
+| Change program or activity without stopping, or write a note | **Switch** and the note field in the popup while the timer runs |
+| Fix or add a session by hand | Dashboard → Sessions → click a session, or + Add session |
+| Track study time by topic | Study |
+| Set and follow monthly, quarterly and yearly goals | Goals |
+| The year in review | Year |
 | Add a program | Popup `+` next to the program picker, or Programs page |
 | Log a finding | Popup **+ Finding** — title only is enough |
+| See findings by quarter, month, week or day | Dashboard → Findings → pick a quarter, then a month, **W1–W6** or a day |
+| Compare programs, or start a timer on one | Dashboard → Programs; click a card for its own page |
 | Update a status or bounty | Dashboard → Findings → click the finding |
-| See today's sessions | Dashboard → Day |
-| Analytics | Dashboard |
-| Backups | Dashboard → Data |
+| See a day's sessions | Dashboard → Sessions |
+| Every breakdown | Analytics |
+| Hide everything, or only what you pick: amounts, names, hours, bug types, study topics, platforms (everything is hidden at each Chrome start by default) | the eye button and the ▾ next to it, in the popup too |
+| Change the look: glass style, ready themes, any single colour, themes saved under a name, the icon | Theme (the popup follows it) |
+| Settings, activities, backup and CSV | ⚙ at the top of every page |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a
-glance whether the clock is going.
+glance whether the clock is going. It takes the colours of the theme, and so does the icon unless another one is
+picked on the Theme page.
 
 ## What it records
 
@@ -48,15 +65,20 @@ code change, not a migration.
 
 | Entity | Fields |
 | --- | --- |
-| `Program` | `id, name, url, platform, active, notes, createdAt, updatedAt` |
-| `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, createdAt` |
+| `Program` | `id, name, url, platform, active, payout, scope, notes, createdAt, updatedAt` |
+| `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, topic, createdAt` |
 | `Finding` | `id, ref, title, type, programId, severity, status, bounty, currency, notes, url, createdAt, updatedAt, statusTimestamps, paidAt` |
 | `FindingHistory` | `id, findingId, timestamp, field, oldValue, newValue` |
-| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs` |
+| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs, exchangeRates, theme, savedThemes, icon` |
 
 `statusTimestamps` records the first time a finding entered each status. That
 single denormalised field is what makes time-to-report, time-to-triage,
 time-to-payment and program response time computable without replaying history.
+
+A finding is `reported`, `triaged`, `duplicate`, `informative`, `needs-info`,
+`na`, `spam` or `paid`. Statuses from before 2027 (`new`, `testing`,
+`confirmed`, `pending`, `rejected`, `closed`) can no longer be picked, but a
+finding that has one keeps it until another is chosen.
 
 ### Rules the data model enforces
 
@@ -74,10 +96,10 @@ time-to-payment and program response time computable without replaying history.
 
 ## Metrics
 
-Headline, per period (Today / Week / Month / Quarter / All Time):
+Headline, per period (Today / Week / Month / Quarter / Year / All Time):
 
 `Focused Time` · `Sessions` · `Findings` · `Reports` · `Paid Findings` ·
-`Paid Bounty` · `$/Focused Hour` · `Hours/Finding`
+`Paid Bounty` · `$/Hunting Hour` · `Hours/Finding`
 
 Breakdowns: time by activity, time by program, findings by type, findings by
 severity, bounty by program, bounty by type, finding pipeline by status.
@@ -88,14 +110,25 @@ payment date), monthly rollup table.
 Lifecycle: discovery → report, report → triage, triage → payment,
 discovery → paid, and per-program response time.
 
+The Dashboard compares Focused Time, Paid Bounty and `$/Hunting Hour` with the
+previous period up to the same point, so a half-finished month is never measured
+against a whole one.
+
+Study time is the sessions logged under the Study activity. It counts toward
+Focused Time but not `$/Hunting Hour`, which divides by all other time.
+
 ## Backups
 
-`Data` page → **Export JSON** is a lossless full backup that imports back
-exactly. CSV exports (sessions, findings, history, programs, daily rollup) are
-for spreadsheets and for feeding a report generator later.
+A full backup is saved to `Downloads/Bug Hunt Tracker` every 7 days while Chrome
+is open; this is what the `downloads` permission is for. The file is not
+encrypted. ⚙ → **Backup & export** turns it off, saves one right away, and
+exports CSV by type and period. The Dashboard shows a reminder after 10 days
+without a backup.
 
 Import **replaces** all local data rather than merging — merging two histories
-would duplicate sessions and quietly corrupt every time-based metric.
+would duplicate sessions and quietly corrupt every time-based metric. It shows
+what you have next to what the file holds first, changes nothing if it fails,
+and can be undone for 24 hours. So can erasing everything.
 
 > This data exists in one browser profile. Clearing site data or losing the
 > profile loses the history. Export regularly.
@@ -127,15 +160,19 @@ src/lib/db.js                 IndexedDB access + transactional writes
 src/lib/store.js              chrome.storage: running timer, last-used picks
 src/lib/repo.js               domain operations (the UI's only data API)
 src/lib/analytics.js          pure aggregation engine
+src/lib/theme.js              ready themes, mixing, levels, readability
+src/lib/toolbar.js            the toolbar icon and badge, in the theme's colours
 src/lib/backup.js             JSON/CSV export, JSON import
+src/lib/autobackup.js         the weekly backup file and its reminder
 src/background/service-worker.js   badge only; not the timekeeper
 src/popup/                    the START/STOP hot path
-src/app/                      dashboard, day, findings, programs, data
+src/styles/                   shared look of the popup and the pages, and the 52_hz sky
+src/app/                      dashboard, study, findings, programs, goals, year, analytics, theme, settings
 ```
 
-## Limitations (V1)
+## Limitations
 
 - Single browser profile; no sync between machines (export/import is the bridge).
-- One currency total at a time — findings store a currency each, but the
-  dashboard sums in the default currency without conversion rates.
+- Exchange rates are typed by hand (⚙ → General) and apply to all dates.
+  Amounts in a currency without a rate are left out of totals, and the page says so.
 - No idle detection: if you forget to press STOP, the session runs until you do.

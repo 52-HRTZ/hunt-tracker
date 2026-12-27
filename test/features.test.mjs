@@ -1,7 +1,7 @@
 /**
  * Pure-logic tests for the features added on top of the aggregation engine:
  * drafts, finding order/numbering, custom vulnerability types, the
- * "Pending Program" status, monthly goal progress, and privacy mode.
+ * finding statuses, monthly goal progress, and privacy mode.
  *
  * A tiny chrome.storage.local fake lets the draft and privacy code run under
  * Node exactly as it does in the extension.
@@ -54,6 +54,7 @@ const drafts = await import('../src/lib/drafts.js');
 const models = await import('../src/lib/models.js');
 const analytics = await import('../src/lib/analytics.js');
 const ui = await import('../src/app/ui.js');
+const store = await import('../src/lib/store.js');
 const { orderFindings, numberFindings, vulnTypeOptions } = await import('../src/app/views/findings.js');
 
 const at = (y, m, d, h = 9) => new Date(y, m - 1, d, h).getTime();
@@ -228,7 +229,7 @@ test('defaults are offered and match the agreed list', () => {
   assert.ok(models.VULN_TYPES.includes('XSS'));
   assert.ok(models.VULN_TYPES.includes('IDOR'));
   assert.ok(models.VULN_TYPES.includes('Access Control'));
-  assert.equal(models.VULN_TYPES.length, 14);
+  assert.equal(new Set(models.VULN_TYPES.map((t) => t.toLowerCase())).size, models.VULN_TYPES.length, 'no duplicates');
 });
 
 test('custom types are suggested after the defaults', () => {
@@ -249,15 +250,21 @@ test('missing or malformed custom types degrade to the defaults', () => {
   assert.deepEqual(vulnTypeOptions(undefined), models.VULN_TYPES);
 });
 
-/* ================================================ PENDING PROGRAM ====== */
+/* ================================================ STATUSES ============= */
 
-test('"Pending Program" exists with its own badge colour', () => {
-  const s = models.STATUS_BY_ID.pending;
-  assert.ok(s, 'status must exist');
-  assert.equal(s.label, 'Pending Program');
-  assert.match(s.color, /^#[0-9a-f]{6}$/i);
+test('findings can be reported, triaged, closed the ways HackerOne does, or paid', () => {
+  assert.deepEqual(models.FINDING_STATUSES.map((s) => s.label),
+    ['Reported', 'Triaged', 'Duplicate', 'Informative', 'Needs more info', 'N/A', 'Spam', 'Paid']);
   const colors = models.FINDING_STATUSES.map((x) => x.color.toLowerCase());
   assert.equal(new Set(colors).size, colors.length, 'every status colour is distinct');
+  assert.equal(models.makeFinding({ title: 'x' }).status, 'reported');
+});
+
+test('needs more info is not a verdict; N/A and spam are', () => {
+  const s = analytics.summarize({ findings: ['needs-info', 'na', 'spam', 'triaged']
+    .map((status) => models.makeFinding({ status, createdAt: at(2026, 10, 1) })) });
+  assert.equal(s.reports, 4);
+  assert.equal(s.resolved, 3);
 });
 
 test('pending counts as submitted but not yet accepted or rejected', () => {
@@ -279,10 +286,10 @@ test('a pending finding counts as reported and leaves signal rate undecided', ()
   assert.equal(s.signalRate, null);
 });
 
-test('existing findings keep their status when the new one is added', () => {
+test('findings saved with an old status still show its name', () => {
   for (const id of ['new', 'testing', 'confirmed', 'reported', 'triaged', 'paid',
     'duplicate', 'informative', 'rejected', 'closed']) {
-    assert.ok(models.STATUS_BY_ID[id], `${id} must still exist`);
+    assert.ok(models.STATUS_BY_ID[id]?.label, `${id} must still have a name`);
   }
 });
 
@@ -418,19 +425,6 @@ test('month helpers handle month length and leap years', () => {
   assert.equal(new Date(r.to - 1).getDate(), 31);
 });
 
-test('the chart joins hours against each target\'s time goal', () => {
-  const rows = analytics.monthTimeByProgram('2026-10', goalSessions,
-    [{ id: 'pA', name: 'Acme' }, { id: 'pB', name: 'Globex' }],
-    [goal({ type: 'time', target: 60, programId: 'pA' }),
-      goal({ type: 'money', target: 999, programId: 'pB' })]);
-  const acme = rows.find((r) => r.label === 'Acme');
-  const globex = rows.find((r) => r.label === 'Globex');
-  assert.equal(acme.hours, 15);
-  assert.equal(acme.goal, 60);
-  assert.equal(globex.hours, 2);
-  assert.equal(globex.goal, 0, 'a money goal is not a time goal');
-});
-
 /* ============================================================ PRIVACY === */
 
 test('privacy mode masks money and restores it', () => {
@@ -449,11 +443,26 @@ test('privacy mode masks money and restores it', () => {
   assert.ok(!ui.isPrivate());
 });
 
-test('privacy never hides time', () => {
+test('hiding everything covers hours, types and topics, but not counts', () => {
   ui.setPrivacy(true);
-  // coarseDuration and the time formatters are untouched by privacy mode.
+  assert.equal(ui.durationText(3600000), ui.MASK);
+  assert.equal(ui.clockText(3600000), ui.MASK);
+  assert.equal(ui.timeText(Date.now()), ui.MASK);
+  assert.deepEqual(ui.maskLabels([{ label: 'IDOR', value: 2 }], 'types', 'Type'), [{ label: 'Type 1', value: 2 }]);
+  // How long a program took to answer is not working time.
   assert.equal(ui.coarseDuration(3600000), '1h');
   assert.equal(ui.num(42), '42');
+  ui.setPrivacy(false);
+  assert.equal(ui.durationText(3600000), '1h 0m');
+});
+
+test('custom hiding covers only the kinds picked', () => {
+  const prefs = { hideBounties: true, hideMode: 'custom', hideKinds: ['hours'] };
+  ui.setPrivacy(store.hiddenKinds(prefs));
+  assert.equal(ui.durationText(3600000), ui.MASK);
+  assert.notEqual(ui.money(500, 'USD'), ui.MASK);
+  assert.equal(store.hiddenKinds({ ...prefs, hideMode: 'all' }).length, store.HIDE_KINDS.length);
+  assert.deepEqual(store.hiddenKinds({ ...prefs, hideBounties: false }), []);
   ui.setPrivacy(false);
 });
 
@@ -494,17 +503,17 @@ test('the root element carries the dark background, not just body', () => {
   // Chrome paints the popup window from <html>; a background on <body> alone
   // leaves a white rim around the edges.
   const htmlRule = /(^|\})\s*html\s*\{[^}]*\}/m.exec(baseCss)?.[0] ?? '';
-  assert.match(htmlRule, /background:\s*var\(--bg\)/, 'base.css html needs the themed background');
+  assert.match(htmlRule, /background:[^;]*var\(--bg\);/, 'base.css html needs the themed background');
   assert.match(htmlRule, /margin:\s*0/, 'html needs margin: 0');
   assert.match(htmlRule, /padding:\s*0/, 'html needs padding: 0');
 
   const bodyRule = /(^|\})\s*body\s*\{[^}]*\}/m.exec(baseCss)?.[0] ?? '';
-  assert.match(bodyRule, /background:\s*var\(--bg\)/);
+  assert.match(bodyRule, /background:\s*transparent/, 'a body colour would cover the picture on <html>');
   assert.match(bodyRule, /margin:\s*0/);
   assert.match(bodyRule, /padding:\s*0/);
 
-  // And the popup pins its own root too.
-  assert.match(popupCss, /html\s*\{[^}]*background:\s*var\(--bg\)/);
+  // The popup paints its own smaller picture, over the same colour.
+  assert.match(popupCss, /:root:root\s*\{[^}]*background:[^;]*var\(--bg\);/);
 });
 
 test('the combobox menu is positioned in the viewport so a popup cannot clip it', () => {
@@ -607,50 +616,6 @@ test('the deadline-to-days migration maps a date onto its day of month', () => {
   assert.equal(p.daysLeft, 6, 'Oct 10..15, exactly as the old 2026-10-15 deadline gave');
 });
 
-/* =========================================================== TWO CHARTS === */
-
-test('the bounty series is separate from the time series', () => {
-  const programs = [{ id: 'pA', name: 'Acme' }, { id: 'pB', name: 'Globex' }];
-  const sessions = [
-    models.makeSession({ programId: 'pA', startTime: at(2026, 10, 1), endTime: at(2026, 10, 1) + 5 * 3600000 }),
-  ];
-  const findings = [
-    models.makeFinding({ programId: 'pA', bounty: 900, status: 'reported', createdAt: at(2026, 10, 2) }),
-    models.makeFinding({ programId: 'pB', bounty: 300, status: 'paid', createdAt: at(2026, 10, 3), paidAt: at(2026, 10, 3) }),
-  ];
-  const goals = [
-    models.makeGoal({ month: '2026-10', type: 'time', target: 20, programId: 'pA' }),
-    models.makeGoal({ month: '2026-10', type: 'money', target: 1000, programId: 'pA' }),
-  ];
-
-  const timeRows = analytics.monthTimeByProgram('2026-10', sessions, programs, goals);
-  const acmeTime = timeRows.find((r) => r.label === 'Acme');
-  assert.equal(acmeTime.hours, 5);
-  assert.equal(acmeTime.goal, 20, 'the time chart sees only the time goal');
-
-  const bountyRows = analytics.monthBountyByProgram('2026-10', findings, programs, goals);
-  const acmeBounty = bountyRows.find((r) => r.label === 'Acme');
-  assert.equal(acmeBounty.amount, 900);
-  assert.equal(acmeBounty.goal, 1000, 'the bounty chart sees only the bounty goal');
-
-  // Neither series carries the other's numbers.
-  assert.ok(!('amount' in acmeTime), 'the time row must not carry an amount');
-  assert.ok(!('hours' in acmeBounty), 'the bounty row must not carry hours');
-});
-
-test('an unscoped bounty goal gets an "All hunting" row', () => {
-  const findings = [
-    models.makeFinding({ programId: 'pA', bounty: 400, status: 'new', createdAt: at(2026, 10, 2) }),
-    models.makeFinding({ programId: 'pB', bounty: 600, status: 'new', createdAt: at(2026, 10, 4) }),
-  ];
-  const rows = analytics.monthBountyByProgram('2026-10', findings, [],
-    [models.makeGoal({ month: '2026-10', type: 'money', target: 2000 })]);
-  const all = rows.find((r) => r.id === '__all__');
-  assert.ok(all, 'an overall row must exist');
-  assert.equal(all.amount, 1000, 'it totals every program');
-  assert.equal(all.goal, 2000);
-});
-
 /* ============================================== PRIVACY: PROGRAM NAMES === */
 
 test('privacy mode replaces program names with stable aliases', () => {
@@ -706,4 +671,20 @@ test('privacy masks program URLs and scope text', () => {
   ui.setPrivacy(true);
   assert.equal(ui.maskDetail('hackerone.com/acme'), ui.MASK);
   ui.setPrivacy(false);
+});
+
+test('recent starts are distinct, newest first, and leave out what is no longer used', () => {
+  const programs = [{ id: 'a', active: true }, { id: 'old', active: false }];
+  const activities = [{ id: 'hunt' }, { id: 'recon' }, { id: 'gone', archived: true }];
+  const s = (startTime, activity, programId = null, topic = '') => ({ startTime, activity, programId, topic });
+  const list = [
+    s(1, 'recon', 'a'), s(2, 'hunt', 'a'), s(3, 'hunt', 'a'), s(4, 'hunt', 'old'),
+    s(5, 'gone', 'a'), s(6, 'study', 'a', 'OAuth'), s(7, 'study', null, 'oauth'),
+  ];
+  assert.deepEqual(analytics.recentStarts(list, { programs, activities }), [
+    { activity: 'study', programId: null, topic: 'oauth' },
+    { activity: 'hunt', programId: 'a', topic: '' },
+    { activity: 'recon', programId: 'a', topic: '' },
+  ]);
+  assert.equal(analytics.recentStarts(list, { programs, activities, limit: 1 }).length, 1);
 });

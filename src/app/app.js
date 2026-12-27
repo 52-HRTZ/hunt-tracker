@@ -9,36 +9,45 @@
 
 import {
   el, clear, $, $$, toast, reportError, errorPanel,
-  setPrivacy, isPrivate, releaseModalKeys, setProgramAliases, programLabel,
+  privacyControl, clockText, releaseModalKeys, setProgramAliases, programLabel,
 } from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
+import { convertFindings } from '../lib/analytics.js';
 import { VULN_TYPES } from '../lib/models.js';
-import { formatClock, dateKey } from '../lib/time.js';
+import { dateKey } from '../lib/time.js';
+import { applyTheme } from '../lib/theme.js';
+import { paintToolbar } from '../lib/toolbar.js';
 
 import { renderDashboard } from './views/dashboard.js';
-import { renderDay } from './views/day.js';
+import { renderStudy } from './views/study.js';
+import { renderYear } from './views/year.js';
+import { renderAnalytics } from './views/analytics.js';
+import { closeEditor as closeSessionEditor } from './views/sessions.js';
 import { renderFindings, closeEditor as closeFindingEditor } from './views/findings.js';
 import { renderPrograms, closeEditor as closeProgramEditor } from './views/programs.js';
 import { renderGoals, closeEditor as closeGoalEditor } from './views/goals.js';
-import { renderData } from './views/data.js';
+import { renderTheme } from './views/theme.js';
+import { renderSettings, openSettings, closeSettings } from './views/settings.js';
 
 const VIEWS = {
   dashboard: renderDashboard,
-  day: renderDay,
+  study: renderStudy,
   findings: renderFindings,
   programs: renderPrograms,
   goals: renderGoals,
-  data: renderData,
+  year: renderYear,
+  analytics: renderAnalytics,
+  theme: renderTheme,
 };
 
 /**
- * Views that pin the page and scroll their own content pane. The Dashboard is
- * deliberately absent: it keeps scrolling as a whole, exactly as before.
+ * Views that pin the page and scroll their own content pane. The others are
+ * long pages of panels and scroll as a whole.
  */
-const FIXED_VIEWS = new Set(['findings', 'goals', 'programs', 'data', 'day']);
+const FIXED_VIEWS = new Set(['findings', 'goals', 'programs']);
 
-const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor];
+const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor, closeSessionEditor, closeSettings];
 
 /** Close every view's dialog when the user moves to a different view. */
 function leaveView() {
@@ -47,11 +56,15 @@ function leaveView() {
 
 const state = {
   view: 'dashboard',
+  // What follows the view in the hash, e.g. the program in #programs/<id>.
+  param: null,
   period: 'month',
   dayKey: dateKey(),
   data: null,
   active: null,
   tickHandle: null,
+  // Data changed while a form was open; redraw at the next opportunity.
+  stale: false,
 };
 
 /* ----------------------------------------------------------------- data -- */
@@ -60,49 +73,58 @@ async function loadData() {
   state.data = await repo.loadAll();
   state.active = state.data.active;
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
-  setPrivacy(state.data.prefs.hideBounties === true);
+  syncPrivacy(state.data.prefs);
+  applyTheme(state.data.settings.theme, state.data.settings.icon);
+  paintToolbar(state.data.settings);
   // Aliases are derived from creation order, so they stay the same across
   // screens and renders — a chart masked today matches one masked tomorrow.
   setProgramAliases(state.data.programs);
-  syncPrivacyButton();
 }
 
 /* --------------------------------------------------------------- privacy -- */
 
-function syncPrivacyButton() {
-  const btn = $('#privacy-toggle');
-  if (!btn) return;
-  const on = isPrivate();
-  btn.classList.toggle('is-on', on);
-  btn.setAttribute('aria-pressed', String(on));
-  btn.title = on
-    ? 'Amounts and target names hidden — click to show'
-    : 'Hide bounty amounts and target names';
-  // Open eye when amounts are visible, closed eye when they are masked.
-  btn.textContent = on ? '\u25CE' : '\u25C9';
-}
-
-async function togglePrivacy() {
-  const next = !isPrivate();
-  setPrivacy(next);
-  syncPrivacyButton();
+const syncPrivacy = privacyControl($('#privacy'), async (choice) => {
+  state.data.prefs = { ...state.data.prefs, ...choice };
+  syncTimerChip();
   render();
   try {
-    await store.setPrefs({ hideBounties: next });
-    if (state.data) state.data.prefs = { ...state.data.prefs, hideBounties: next };
+    await store.setHiding(choice);
   } catch (err) {
     console.warn('[bug-hunt-tracker] could not persist privacy mode', err);
   }
-}
+});
 
 async function reload() {
   await loadData();
   render();
 }
 
+/** What is on screen depends on this and nothing else that lives in storage. */
+const snapshot = () => JSON.stringify([dateKey(), { ...state.data, prefs: null, active: null }]);
+
+/** A redraw replaces every control, so never do it under someone who is typing. */
+function isEditing() {
+  const node = document.activeElement;
+  return Boolean($('.modal-backdrop'))
+    || Boolean($('#view').contains(node) && node.matches('input, textarea'));
+}
+
+/** Pick up changes made elsewhere, redrawing only when there are any. */
+async function refresh() {
+  const before = snapshot();
+  const wasToday = state.dayKey === state.data?.today;
+  await loadData();
+  // A tab left open overnight should move on to the new day.
+  if (wasToday) state.dayKey = dateKey();
+  if (snapshot() === before && !state.stale) return;
+  if (isEditing()) state.stale = true;
+  else render();
+}
+
 /* --------------------------------------------------------------- render -- */
 
 function render() {
+  state.stale = false;
   // A modal from the previous render is about to be discarded with the DOM.
   releaseModalKeys();
   const root = clear($('#view'));
@@ -120,10 +142,20 @@ function render() {
 
   const ctx = {
     ...state.data,
+    active: state.active,
+    param: state.param,
+    // Same findings with every bounty in the default currency, for totals.
+    moneyFindings: convertFindings(state.data.findings, state.data.settings),
     period: state.period,
     dayKey: state.dayKey,
     reload,
     rerender: render,
+    // For a change that is already on screen and needs no redraw.
+    onSettingsSaved: (settings) => {
+      state.data.settings = settings;
+      applyTheme(settings.theme, settings.icon);
+      paintToolbar(settings);
+    },
     onPeriodChange: async (period) => {
       state.period = period;
       render();
@@ -142,6 +174,7 @@ function render() {
 
   try {
     renderer(root, ctx);
+    renderSettings(root, ctx);
   } catch (err) {
     // One bad view must not leave a blank page with no way back.
     clear(root).append(errorPanel(`the ${state.view} view`, err));
@@ -153,17 +186,36 @@ function render() {
 
 function applyHash() {
   const raw = location.hash.replace(/^#/, '');
-  const [view, param] = raw.split('/');
-  if (view && VIEWS[view] && view !== state.view) leaveView();
-  if (view && VIEWS[view]) state.view = view;
-  if (view === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
+  const [name, param] = raw.split('/');
+  // Settings is a dialog over the current page, not a page. #data is its old address.
+  if (name === 'settings' || name === 'data') {
+    showSettings(name === 'data' ? 'backup' : param);
+    return;
+  }
+  // The Day page is now a panel on the Dashboard; old links still work.
+  const view = name === 'day' ? 'dashboard' : name;
+  if (view && VIEWS[view]) {
+    const next = name === 'day' ? null : (param ?? null);
+    if (view !== state.view || next !== state.param) leaveView();
+    state.view = view;
+    state.param = next;
+  }
+  if (name === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
+  render();
+}
+
+function showSettings(tab) {
+  leaveView();
+  openSettings(tab);
+  history.replaceState(null, '', `#${state.view}${state.param ? `/${state.param}` : ''}`);
   render();
 }
 
 function navigate(view) {
-  if (view !== state.view) leaveView();
+  if (view !== state.view || state.param) leaveView();
   state.view = view;
-  location.hash = view === 'day' ? `day/${state.dayKey}` : view;
+  state.param = null;
+  location.hash = view;
   // hashchange fires and calls render(); set it here too for the no-change case.
   render();
 }
@@ -183,16 +235,16 @@ function renderTimerChip() {
   );
   host.append(el('span', { class: 'timer-live' },
     el('span', { class: 'live-dot' }),
-    el('span', { class: 'mono', id: 'chip-clock' }, formatClock(repo.elapsedOf(state.active))),
+    el('span', { class: 'mono', id: 'chip-clock' }, clockText(repo.elapsedOf(state.active))),
     el('span', { class: 'dim' }, `· ${programName}`)));
 }
 
 function startChipTicking() {
   stopChipTicking();
   state.tickHandle = setInterval(() => {
-    const node = $('#chip-clock');
-    if (!node || !state.active) return;
-    node.textContent = formatClock(repo.elapsedOf(state.active));
+    if (!state.active) return;
+    const text = clockText(repo.elapsedOf(state.active));
+    for (const node of $$('#chip-clock, .live-clock')) node.textContent = text;
   }, 1000);
 }
 
@@ -228,19 +280,29 @@ async function boot() {
 
   // The popup writes the timer; mirror its state here without a page reload.
   store.onChange(async (changes) => {
-    if ('prefs' in changes) {
-      const next = changes.prefs.newValue?.hideBounties === true;
-      if (next !== isPrivate()) {
-        setPrivacy(next);
-        syncPrivacyButton();
-        render();
+    if ('prefs' in changes && state.data) {
+      const before = String(store.hiddenKinds(state.data.prefs));
+      state.data.prefs = { ...state.data.prefs, ...changes.prefs.newValue };
+      if (String(store.hiddenKinds(state.data.prefs)) !== before) {
+        syncPrivacy(state.data.prefs);
+        syncTimerChip();
+        if ($('.modal-backdrop')) state.stale = true;
+        else render();
       }
+    }
+    if ('backupState' in changes && state.data) {
+      state.data.backup = { ...state.data.backup, ...changes.backupState.newValue };
+      if (isEditing()) state.stale = true;
+      else render();
     }
     if (!('activeSession' in changes)) return;
     state.active = changes.activeSession.newValue ?? null;
     syncTimerChip();
-    // A finished session changes every total on screen.
-    if (!state.active) await reload();
+    // The timer bar shows START or STOP, and a finished session changes totals.
+    // An open dialog is left alone; closing it redraws from the same state.
+    if (!state.active) await loadData();
+    if ($('.modal-backdrop')) state.stale = true;
+    else render();
   });
 }
 
@@ -249,7 +311,7 @@ $('#nav').addEventListener('click', (event) => {
   if (btn) navigate(btn.dataset.view);
 });
 
-$('#privacy-toggle').addEventListener('click', togglePrivacy);
+$('#settings-open').addEventListener('click', () => showSettings());
 
 window.addEventListener('hashchange', applyHash);
 
@@ -257,9 +319,9 @@ window.addEventListener('hashchange', applyHash);
 // background, and a tab left open overnight would otherwise still be showing
 // yesterday. Re-read on focus so the page is never quietly stale.
 window.addEventListener('focus', async () => {
-  syncTimerChip();
   try {
-    await reload();
+    await refresh();
+    syncTimerChip();
   } catch (err) {
     console.warn('[bug-hunt-tracker] refresh on focus failed', err);
   }

@@ -5,10 +5,11 @@
  */
 
 import * as db from './db.js';
+import { rollGoals, sortGoals } from './goals.js';
 import * as store from './store.js';
 import {
   makeProgram, makeSession, makeFinding, makeGoal, newId, VULN_TYPES,
-  STATUS_BY_ID, SEVERITY_BY_ID,
+  STATUS_BY_ID, SEVERITY_BY_ID, GOAL_TYPE_BY_ID,
 } from './models.js';
 import { dateKey } from './time.js';
 
@@ -43,16 +44,19 @@ export async function saveProgram(input) {
 
 /**
  * Programs are permanent entities, so deletion is deliberately conservative:
- * a program that any session or finding points at can only be deactivated,
+ * a program that any session, finding or goal points at can only be deactivated,
  * never removed — otherwise historical analytics would silently lose a label.
  */
 export async function deleteProgram(id) {
   const sessions = await db.getAllByIndex(db.STORE.SESSIONS, 'programId', IDBKeyRange.only(id));
   const findings = await db.getAllByIndex(db.STORE.FINDINGS, 'programId', IDBKeyRange.only(id));
-  if (sessions.length || findings.length) {
-    const err = new Error(
-      `In use by ${sessions.length} session(s) and ${findings.length} finding(s). Set it to inactive instead.`,
-    );
+  const goals = await db.getAllByIndex(db.STORE.GOALS, 'programId', IDBKeyRange.only(id));
+  const running = (await store.getActiveSession())?.programId === id;
+  if (sessions.length || findings.length || goals.length || running) {
+    const uses = [[sessions.length, 'session'], [findings.length, 'finding'], [goals.length, 'goal']]
+      .filter(([n]) => n).map(([n, noun]) => `${n} ${noun}${n === 1 ? '' : 's'}`);
+    if (running) uses.push('the running timer');
+    const err = new Error(`In use by ${uses.join(', ')}. Set it to inactive instead.`);
     err.code = 'PROGRAM_IN_USE';
     throw err;
   }
@@ -65,7 +69,7 @@ export async function deleteProgram(id) {
  * START. Records the start timestamp and nothing else — the whole point is
  * that pressing START costs one click and asks zero questions.
  */
-export async function startSession({ programId, activity }) {
+export async function startSession({ programId, activity, topic = '', remember = true }) {
   const running = await store.getActiveSession();
   if (running) {
     const err = new Error('A session is already running');
@@ -77,9 +81,12 @@ export async function startSession({ programId, activity }) {
     programId: programId ?? null,
     activity: activity ?? 'hunt',
     startTime: Date.now(),
+    topic: topic.trim(),
   };
   await store.setActiveSession(active);
-  await store.setPrefs({ lastProgramId: active.programId, lastActivity: active.activity });
+  // The Study page starts a fixed activity; that must not change what the popup
+  // offers for the next hunt.
+  if (remember) await store.setPrefs({ lastProgramId: active.programId, lastActivity: active.activity });
   await store.clearLastSaved();
   return active;
 }
@@ -88,7 +95,7 @@ export async function startSession({ programId, activity }) {
  * STOP. Computes the duration, writes the session, and returns a summary for
  * the confirmation line. No form, ever.
  */
-export async function stopSession({ note = '' } = {}) {
+export async function stopSession({ note = null } = {}) {
   const active = await store.getActiveSession();
   if (!active) {
     const err = new Error('No session is running');
@@ -108,11 +115,13 @@ export async function stopSession({ note = '' } = {}) {
 
   const session = makeSession({
     id: active.id,
-    programId: active.programId,
+    // Importing or erasing data while the timer runs can take its program away.
+    programId: (await getProgram(active.programId))?.id ?? null,
     activity: active.activity,
     startTime: active.startTime,
     endTime,
-    note,
+    note: (note ?? await store.getActiveNote(active.id)).trim(),
+    topic: active.topic,
   });
   await db.put(db.STORE.SESSIONS, session);
   await store.clearActiveSession();
@@ -124,6 +133,12 @@ export async function stopSession({ note = '' } = {}) {
     at: endTime,
   });
   return { discarded: false, session };
+}
+
+/** Save what is running and carry on with something else. */
+export async function switchSession(next) {
+  const stopped = await stopSession();
+  return { stopped, active: await startSession(next) };
 }
 
 /** Abandon the running timer without saving anything. */
@@ -152,10 +167,29 @@ export async function sessionsForDay(key) {
   return rows.sort((a, b) => a.startTime - b.startTime);
 }
 
+/** Reject times that cannot have happened. */
+function assertSessionTimes({ startTime, endTime }) {
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime <= startTime) {
+    throw new Error('The end time must be after the start time');
+  }
+  if (endTime > Date.now()) throw new Error('A session cannot end in the future');
+}
+
+/** Add a session by hand, for time the timer missed. */
+export async function createSession(input) {
+  assertSessionTimes(input);
+  const session = makeSession(input);
+  await db.put(db.STORE.SESSIONS, session);
+  return session;
+}
+
 export async function updateSession(id, patch) {
   const existing = await db.get(db.STORE.SESSIONS, id);
   if (!existing) throw new Error('Session not found');
-  const merged = makeSession({ ...existing, ...patch });
+  // The day follows the start time, so moving a session moves its day too.
+  const date = 'startTime' in patch ? null : existing.date;
+  const merged = makeSession({ ...existing, date, ...patch });
+  if ('startTime' in patch || 'endTime' in patch) assertSessionTimes(merged);
   merged.createdAt = existing.createdAt;
   await db.put(db.STORE.SESSIONS, merged);
   return merged;
@@ -270,6 +304,15 @@ export async function listGoals({ month = null } = {}) {
   return rows.sort((a, b) => a.createdAt - b.createdAt);
 }
 
+/** Every goal, after carrying repeating ones into the periods that have started. */
+async function currentGoals() {
+  const goals = await listGoals();
+  const rolled = rollGoals(goals);
+  if (!rolled.length) return sortGoals(goals);
+  await db.putMany(db.STORE.GOALS, rolled);
+  return sortGoals(await listGoals());
+}
+
 export async function getGoal(id) {
   return (await db.get(db.STORE.GOALS, id)) ?? null;
 }
@@ -277,8 +320,8 @@ export async function getGoal(id) {
 export async function saveGoal(input) {
   const target = Number(input.target);
   if (!target || target <= 0) throw new Error('Target must be a positive number');
-  if (!input.month || !/^\d{4}-\d{2}$/.test(input.month)) throw new Error('A month is required');
-  if (input.type !== 'time' && input.type !== 'money') throw new Error('Pick a goal type');
+  if (!input.month || !/^\d{4}(-(\d{2}|Q[1-4]))?$/.test(input.month)) throw new Error('A month, quarter or year is required');
+  if (!GOAL_TYPE_BY_ID[input.type]) throw new Error('Pick a goal type');
 
   const existing = input.id ? await getGoal(input.id) : null;
   const goal = makeGoal({ ...existing, ...input, target });
@@ -335,15 +378,19 @@ export function severityLabel(id) {
 
 /** Everything the dashboard needs, in one round trip. */
 export async function loadAll() {
-  const [programs, sessions, findings, history, goals, settings, prefs, active] = await Promise.all([
+  const [programs, sessions, findings, history, goals, settings, prefs, active, backup, undo] = await Promise.all([
     listPrograms(),
     listSessions(),
     listFindings(),
     allHistory(),
-    listGoals(),
+    currentGoals(),
     db.getSettings(),
     store.getPrefs(),
     store.getActiveSession(),
+    store.getBackupState(),
+    db.getUndoInfo(),
   ]);
-  return { programs, sessions, findings, history, goals, settings, prefs, active, today: dateKey() };
+  return {
+    programs, sessions, findings, history, goals, settings, prefs, active, backup, undo, today: dateKey(),
+  };
 }

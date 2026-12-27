@@ -1,7 +1,7 @@
 /**
  * Browser tests for the new features, driven against the real unpacked
  * extension: draft autosave/restore across a popup close, finding order and
- * numbering, the vulnerability-type combobox, the Pending Program status,
+ * numbering, the vulnerability-type combobox, finding statuses,
  * monthly goals, and privacy mode.
  *
  * Run with: npm run test:e2e:features
@@ -52,12 +52,14 @@ function dumpAndExit(code) {
 process.on('uncaughtException', (e) => { results.push(`  FATAL ${e.message}`); dumpAndExit(1); });
 process.on('unhandledRejection', (e) => { results.push(`  FATAL ${String(e?.message ?? e)}`); dumpAndExit(1); });
 
-async function launch() {
+async function launch({ asUser = false } = {}) {
   const ctx = await chromium.launchPersistentContext(PROFILE, {
     headless: true, channel: 'chromium',
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
   const sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker', { timeout: 20000 });
+  // The app starts hidden after every Chrome start; most checks read real values.
+  if (!asUser) await sw.evaluate(() => chrome.storage.session.set({ privacyChosen: true }));
   return { ctx, id: new URL(sw.url()).host };
 }
 const watch = (p, tag) => {
@@ -119,6 +121,7 @@ await check('popup: a half-typed finding survives closing the popup', async () =
   await pop.waitForSelector('#finding-sheet:not([hidden])');
   await pop.fill('#fs-title', 'Half-typed IDOR in cart');
   await pop.fill('#fs-type', 'GraphQL Batching');
+  await pop.click('#fs-more');
   await pop.fill('#fs-notes', 'endpoint /api/v2/cart');
   await pop.waitForTimeout(500); // past the 300ms debounce
 
@@ -200,11 +203,18 @@ await check('app: "Discard draft" clears it, Close does not', async () => {
 
 /* =============================================== FORM POSITION & ORDER === */
 
+/** Findings opens on one month; every finding has a number, so "#" lists them all. */
+async function showAllFindings() {
+  await page.waitForSelector('.view-head');
+  await page.fill('.filter-search', '#');
+  await page.waitForSelector('.finding-row');
+}
+
 await check('the new-finding form opens in a dialog that never moves the list', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table');
-  const listBefore = await page.locator('.panel-fill').boundingBox();
+  await page.waitForSelector('.findings-pane');
+  const listBefore = await page.locator('.findings-pane').boundingBox();
 
   await page.click('button:text("+ New finding")');
   await page.waitForSelector('.modal');
@@ -216,7 +226,7 @@ await check('the new-finding form opens in a dialog that never moves the list', 
       pageScrolls: de.scrollHeight > de.clientHeight + 1,
     };
   });
-  const listAfter = await page.locator('.panel-fill').boundingBox();
+  const listAfter = await page.locator('.findings-pane').boundingBox();
   assert(Math.abs(listAfter.y - listBefore.y) < 1, 'the list must not be pushed down');
   assert(after.modalFits, 'the dialog must fit the viewport');
   assert(!after.pageScrolls, 'opening the form must not make the page scroll');
@@ -243,10 +253,10 @@ await check('newest is at the top, and numbers are the creation order', async ()
 
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const rows = await page.$$eval('.table tbody tr', (ns) => ns.map((r) => ({
-    no: r.querySelector('td')?.textContent.trim(),
-    title: r.querySelector('.link-btn')?.textContent.trim(),
+  await showAllFindings();
+  const rows = await page.$$eval('.finding-row', (ns) => ns.map((r) => ({
+    no: r.querySelector('.finding-ref')?.textContent.trim(),
+    title: r.querySelector('.finding-title')?.textContent.trim(),
   })));
   const titles = rows.map((r) => r.title);
   assert(titles.indexOf('Newest find') < titles.indexOf('Middle find')
@@ -262,17 +272,17 @@ await check('newest is at the top, and numbers are the creation order', async ()
 });
 
 await check('numbers stay put when a finding is added', async () => {
-  const before = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const before = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
 
   await page.evaluate(async () => {
     const repo = await import('./../lib/repo.js');
     await repo.createFinding({ title: 'Added after', type: 'CSRF', status: 'new' });
   });
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const after = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  await showAllFindings();
+  const after = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
 
   for (const [title, no] of Object.entries(before)) {
     assert(after[title] === no, `${title} changed from ${no} to ${after[title]}`);
@@ -281,21 +291,21 @@ await check('numbers stay put when a finding is added', async () => {
 });
 
 await check('numbers stay put when a finding is deleted', async () => {
-  const before = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const before = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
   const removedNo = before['Middle find'];
 
-  await page.click('.link-btn:text("Middle find")');
+  await page.click('.finding-title:text("Middle find")');
   await page.waitForSelector('.editor-form');
   page.once('dialog', (d) => d.accept());
   await page.click('button:text("Delete")');
   await page.waitForTimeout(900);
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await showAllFindings();
 
-  const after = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const after = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
   assert(!('Middle find' in after), 'the finding should be gone');
   for (const [title, no] of Object.entries(before)) {
     if (title === 'Middle find') continue;
@@ -312,12 +322,12 @@ await check('vulnerability type is a themed combobox, not a white select', async
   await page.waitForSelector('.view-head');
   await page.click('button:text("+ New finding")');
   await page.waitForSelector('.combo');
-  await page.click('.combo-input');
+  await page.fill('.combo-input', 's');
   await page.waitForSelector('.combo-menu:not([hidden])');
   const bg = await page.$eval('.combo-menu', (n) => getComputedStyle(n).backgroundColor);
   assert(bg !== 'rgb(255, 255, 255)' && bg !== 'rgba(0, 0, 0, 0)', `menu not themed: ${bg}`);
   const opts = await page.$$eval('.combo-option', (ns) => ns.map((n) => n.textContent));
-  assert(opts.includes('XSS') && opts.includes('IDOR'), `defaults missing: ${opts.join(',')}`);
+  assert(opts.includes('XSS') && opts.includes('SSRF'), `defaults missing: ${opts.join(',')}`);
 });
 
 await check('typing filters the suggestions and a suggestion can be picked', async () => {
@@ -331,7 +341,7 @@ await check('typing filters the suggestions and a suggestion can be picked', asy
 
 await check('a brand-new custom type is accepted and remembered', async () => {
   await page.fill('.editor-form input[type=text] >> nth=0', 'Custom type finding');
-  await page.fill('.combo-input', 'Prototype Pollution');
+  await page.fill('.combo-input', 'Protobuf Confusion');
   await page.click('button:text("Create finding")');
   await page.waitForTimeout(900);
 
@@ -339,58 +349,69 @@ await check('a brand-new custom type is accepted and remembered', async () => {
     const repo = await import('./../lib/repo.js');
     return { custom: await repo.listCustomVulnTypes() };
   });
-  assert(saved.custom.includes('Prototype Pollution'), `not remembered: ${JSON.stringify(saved.custom)}`);
+  assert(saved.custom.includes('Protobuf Confusion'), `not remembered: ${JSON.stringify(saved.custom)}`);
 
   await page.goto(appUrl('#findings'));
   await page.reload();
   await page.waitForSelector('.view-head');
   await page.click('button:text("+ New finding")');
-  await page.click('.combo-input');
-  await page.waitForSelector('.combo-menu:not([hidden])');
+  assert(await page.$('.type-group .quick-pick:text-is("Protobuf Confusion")'), 'own type missing from the board');
   await page.fill('.combo-input', 'proto');
   await page.waitForTimeout(250);
   const opts = await page.$$eval('.combo-option', (ns) => ns.map((n) => n.textContent));
-  assert(opts.includes('Prototype Pollution'), `custom type not suggested: ${opts.join(',')}`);
+  assert(opts.includes('Protobuf Confusion'), `custom type not suggested: ${opts.join(',')}`);
   await page.fill('.combo-input', '');
   await page.click('button:text("Close")');
 });
 
-/* ===================================================== PENDING PROGRAM === */
+/* ============================================================ STATUSES === */
 
-await check('"Pending Program" is selectable and renders its own badge', async () => {
+const setStatus = (title, status) => page.evaluate(async ([t, st]) => {
+  const repo = await import('./../lib/repo.js');
+  const f = (await repo.listFindings()).find((x) => x.title === t);
+  await repo.updateFinding(f.id, { status: st });
+}, [title, status]);
+
+await check('a new finding starts as Reported and takes any status in one click', async () => {
   await page.goto(appUrl('#findings'));
-  await page.waitForSelector('.table tbody tr');
-  await page.click('.link-btn:text("Newest find")');
-  await page.waitForSelector('.editor-form');
-  const statusOpts = await page.$$eval('.editor-form select >> nth=2',
-    (ns) => [...ns[0].options].map((o) => o.textContent));
-  assert(statusOpts.includes('Pending Program'), `missing status: ${statusOpts.join(',')}`);
-
-  await page.selectOption('.editor-form select >> nth=2', 'pending');
-  await page.click('button:text("Save changes")');
-  await page.waitForTimeout(900);
-
-  await page.goto(appUrl('#findings'));
-  await page.waitForSelector('.table tbody tr');
-  const badge = await page.$$eval('.table tbody tr', (ns) => {
-    const row = ns.find((r) => r.textContent.includes('Newest find'));
-    const pills = [...row.querySelectorAll('.pill')];
-    const p = pills[pills.length - 1];
-    return { text: p.textContent.trim(), color: getComputedStyle(p).color };
+  await page.click('button:text("+ New finding")');
+  await page.waitForSelector('.finding-form');
+  const labels = await page.$$eval('.form-side .segments-wrap .segment', (ns) => ns.map((n) => n.textContent));
+  assert(labels.join() === 'Reported,Triaged,Duplicate,Informative,Needs more info,N/A,Spam,Paid', labels.join());
+  assert(await page.textContent('.form-side .segments-wrap .is-on') === 'Reported', 'Reported must be the default');
+  await page.fill('.form-main input >> nth=0', 'Closed as N/A');
+  await page.click('.form-side .segment:text-is("N/A")');
+  await page.click('button:text("Create finding")');
+  await page.waitForSelector('.status-row .segment.is-on:text-is("N/A")');
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const f = (await repo.listFindings()).find((x) => x.title === 'Closed as N/A');
+    await repo.deleteFinding(f.id);
   });
-  assert(/Pending Program/.test(badge.text), `badge text: ${badge.text}`);
-  assert(badge.color !== 'rgb(255, 255, 255)', `badge not themed: ${badge.color}`);
+  await page.keyboard.press('Escape');
 });
 
-await check('statuses filter by Pending Program', async () => {
+await check('a finding with an old status keeps it, and can be filtered, until changed', async () => {
+  await setStatus('Newest find', 'pending');
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await showAllFindings();
   await page.selectOption('.filter-select >> nth=0', 'pending');
-  await page.waitForTimeout(300);
-  const rows = await page.$$eval('.table tbody tr', (ns) => ns.length);
-  assert(rows === 1, `expected one pending finding, got ${rows}`);
-  await page.selectOption('.filter-select >> nth=0', 'all');
+  await page.waitForTimeout(200);
+  assert(await page.$$eval('.finding-row', (ns) => ns.length) === 1, 'filter by the old status failed');
+  await page.click('.finding-title:text("Newest find")');
+  await page.waitForSelector('.status-row .segment.is-on:text-is("Pending Program")');
+  await page.click('button:text("Save changes")');
+  await page.waitForTimeout(500);
+  assert(await page.$('.status-row .is-on:text-is("Pending Program")'), 'saving changed the status');
+  await page.click('.status-row .segment:text-is("Triaged")');
+  await page.waitForSelector('.status-row .is-on:text-is("Triaged")');
+  // The button lights up at once; the old one goes when the save has redrawn the form.
+  await page.waitForSelector('.status-row .segment:text-is("Pending Program")', { state: 'detached', timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  const options = await page.$$eval('.filter-select >> nth=0', (ns) => [...ns[0].options].map((o) => o.value));
+  assert(!options.includes('pending'), 'an unused old status must leave the filter');
 });
 
 /* =============================================================== GOALS === */
@@ -407,9 +428,9 @@ await check('goals view opens on the current month and starts empty', async () =
 await check('a time goal scoped to one target measures only that target', async () => {
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  await page.selectOption('.editor-form select >> nth=0', 'time');
+  await page.click('.segment:has-text("Time")');
   await page.fill('.editor-form .num-input >> nth=0', '60');
-  await page.selectOption('.editor-form select >> nth=1', { label: 'Acme Corp' });
+  await page.selectOption('.editor-form select:visible', { label: 'Acme Corp' });
   await page.click('button:text("Create goal")');
   await page.waitForSelector('.goal-row');
   const card = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
@@ -423,7 +444,7 @@ await check('a time goal scoped to one target measures only that target', async 
 await check('a financial goal measures bounties paid this month', async () => {
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  await page.selectOption('.editor-form select >> nth=0', 'money');
+  await page.click('.segment:has-text("Bounty")');
   await page.fill('.editor-form .num-input >> nth=0', '2000');
   await page.click('button:text("Create goal")');
   await page.waitForFunction(() => document.querySelectorAll('.goal-row').length === 2);
@@ -432,16 +453,6 @@ await check('a financial goal measures bounties paid this month', async () => {
   assert(moneyCard, `money goal card missing: ${cards.join(' || ')}`);
   assert(/\$1,700/.test(moneyCard), `done should be $1,700 (1200+500): ${moneyCard}`);
   assert(/All hunting/.test(moneyCard), `scope should be all hunting: ${moneyCard}`);
-});
-
-await check('the chart draws hours against each goal', async () => {
-  const bars = await page.$$eval('.hbar-svg rect', (ns) => ns.length);
-  const marker = await page.$$eval('.hbar-svg line', (ns) => ns.length);
-  assert(bars >= 4, `expected track+value bars, got ${bars}`);
-  assert(marker >= 1, 'expected a dashed goal marker');
-  const labels = await page.$$eval('.hbar-svg text', (ns) => ns.map((n) => n.textContent));
-  assert(labels.some((l) => /Acme/.test(l)), `chart missing target label: ${labels.join(',')}`);
-  assert(labels.some((l) => /15\.0 \/ 60h/.test(l)), `chart missing hours vs goal: ${labels.join(',')}`);
 });
 
 await check('goals are per month: another month shows none', async () => {
@@ -473,8 +484,8 @@ await check('a goal can be edited and deleted', async () => {
 
 /* ============================================================= PRIVACY === */
 
-await check('the eye toggle masks every amount, and time stays visible', async () => {
-  await page.goto(appUrl('#dashboard'));
+await check('the eye toggle masks amounts and hours, not counts', async () => {
+  await page.goto(appUrl('#analytics'));
   await page.waitForSelector('.stat-grid .stat');
   await page.click('.period-btn:text("All Time")');
   await page.waitForTimeout(300);
@@ -488,14 +499,14 @@ await check('the eye toggle masks every amount, and time stays visible', async (
   await page.waitForTimeout(400);
   const after = await read();
   assert(after['Paid Bounty'] === '••••', `bounty not masked: ${after['Paid Bounty']}`);
-  assert(after['$ / Focused Hour'] === '••••', `rate not masked: ${after['$ / Focused Hour']}`);
-  assert(after['Focused Time'] === before['Focused Time'], 'time must stay visible');
+  assert(after['$ / Hunting Hour'] === '••••', `rate not masked: ${after['$ / Hunting Hour']}`);
+  assert(after['Focused Time'] === '••••', 'hours must be hidden too');
   assert(after.Sessions === before.Sessions, 'session count must stay visible');
   assert(after.Findings === before.Findings, 'finding count must stay visible');
 });
 
-await check('money CHARTS are withheld, not just their labels', async () => {
-  await page.goto(appUrl('#dashboard'));
+await check('money and hour CHARTS are withheld, not just their labels', async () => {
+  await page.goto(appUrl('#analytics'));
   await page.reload();
   await page.waitForSelector('.stat-grid .stat');
   await page.click('.period-btn:text("All Time")');
@@ -505,22 +516,19 @@ await check('money CHARTS are withheld, not just their labels', async () => {
     body: n.textContent,
     bars: n.querySelectorAll('.bar-fill, .chart-svg rect').length,
   })));
-  for (const title of ['Bounty Over Time (paid)', 'Bounty by Program', 'Bounty by Type']) {
+  for (const title of ['Bounty Over Time (paid)', 'Bounty by Program', 'Bounty by Type', 'Daily Focused Hours', 'Time by Program']) {
     const p = panels.find((x) => x.title === title);
     assert(p, `panel missing: ${title}`);
     assert(/Hidden in privacy mode/.test(p.body), `${title} still drawn: ${p.body.slice(0, 80)}`);
     assert(p.bars === 0, `${title} still has ${p.bars} bars`);
   }
-  // Time charts must be untouched.
-  const timeChart = panels.find((x) => x.title === 'Daily Focused Hours');
-  assert(timeChart.bars > 0, 'time chart must stay visible');
 });
 
 await check('masking reaches the findings list, totals and goals', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const body = await page.textContent('.panel:has(table)');
+  await showAllFindings();
+  const body = await page.textContent('.findings-pane');
   assert(!/\$\d/.test(body), `an amount leaked into the findings list: ${body.replace(/\s+/g, ' ').slice(0, 200)}`);
   assert(/••••/.test(body), 'expected masked amounts in the list');
 
@@ -544,9 +552,11 @@ await check('privacy mode reaches the popup too', async () => {
   await pop.close();
 });
 
-await check('privacy survives a full browser restart and toggles back off', async () => {
+await check('Chrome starts hidden even after showing, and the button shows again', async () => {
+  await page.click('#privacy-toggle');
+  await page.waitForSelector('#privacy-toggle[aria-pressed="false"]');
   await session.ctx.close();
-  session = await launch();
+  session = await launch({ asUser: true });
   page = await session.ctx.newPage();
   watch(page, 'restart');
   await page.goto(appUrl('#dashboard'));
@@ -556,7 +566,7 @@ await check('privacy survives a full browser restart and toggles back off', asyn
   const masked = await page.$$eval('.stat-grid .stat', (ns) => ns
     .map((n) => [n.querySelector('.stat-label').textContent, n.querySelector('.stat-value').textContent])
     .find(([l]) => l === 'Paid Bounty')[1]);
-  assert(masked === '••••', `privacy not remembered: ${masked}`);
+  assert(masked === '••••', `did not start hidden: ${masked}`);
 
   await page.click('#privacy-toggle');
   await page.waitForTimeout(400);
@@ -592,7 +602,8 @@ await check('popup: no white rim — the root element is themed', async () => {
   const pale = (c) => /rgba?\(\s*(2[0-4][0-9]|25[0-5])/.test(c);
   assert(!pale(r.htmlBg), `html background is pale: ${r.htmlBg}`);
   assert(!pale(r.bodyBg), `body background is pale: ${r.bodyBg}`);
-  assert(r.htmlBg === r.bodyBg, `root and body must match (${r.htmlBg} vs ${r.bodyBg})`);
+  // The root carries the picture. A body with its own colour would cover it.
+  assert(r.htmlBg !== 'rgba(0, 0, 0, 0)' && r.bodyBg === 'rgba(0, 0, 0, 0)', `root ${r.htmlBg}, body ${r.bodyBg}`);
   assert(r.htmlMargin === '0px0px' && r.bodyMargin === '0px0px', 'html/body must have no margin');
   assert(r.bodyPadding === '0px0px', 'body must have no padding');
   assert(!r.overflowsX && !r.overflowsY, 'nothing may be wider than the popup');
@@ -623,7 +634,7 @@ await check('popup: vulnerability type is the themed combobox, not a native list
   await pop.click('#fs-type');
   await pop.waitForSelector('.combo-menu:not([hidden])');
   const menu = await pop.evaluate(() => {
-    const m = document.querySelector('.combo-menu');
+    const m = document.querySelector('#fs-type-host .combo-menu');
     const r = m.getBoundingClientRect();
     const opt = m.querySelector('.combo-option');
     return {
@@ -660,14 +671,14 @@ await check('popup: combobox keyboard — arrows, Enter, Escape', async () => {
   await pop.keyboard.press('Enter');
   await pop.waitForTimeout(200);
   assert(await pop.inputValue('#fs-type') === 'IDOR', 'Enter should pick the highlighted option');
-  assert(await pop.evaluate(() => document.querySelector('.combo-menu').hidden),
+  assert(await pop.evaluate(() => document.querySelector('#fs-type-host .combo-menu').hidden),
     'the menu must close after picking');
 
   await pop.click('#fs-type');
   await pop.waitForSelector('.combo-menu:not([hidden])');
   await pop.keyboard.press('Escape');
   await pop.waitForTimeout(150);
-  assert(await pop.evaluate(() => document.querySelector('.combo-menu').hidden),
+  assert(await pop.evaluate(() => document.querySelector('#fs-type-host .combo-menu').hidden),
     'Escape must close the menu');
   await pop.close();
 });
@@ -681,7 +692,7 @@ await check('popup: a custom type is accepted and later suggested', async () => 
   await pop.click('#add-finding');
   await pop.waitForSelector('#finding-sheet:not([hidden])');
   await pop.fill('#fs-title', 'Popup custom type finding');
-  await pop.fill('#fs-type', 'Cache Poisoning');
+  await pop.fill('#fs-type', 'Cache Key Confusion');
   await pop.click('#finding-form button[type=submit]');
   await pop.waitForTimeout(900);
   await pop.close();
@@ -696,7 +707,7 @@ await check('popup: a custom type is accepted and later suggested', async () => 
   await again.fill('#fs-type', 'cache');
   await again.waitForTimeout(300);
   const opts = await again.$$eval('.combo-option', (ns) => ns.map((n) => n.textContent));
-  assert(opts.includes('Cache Poisoning'), `custom type not suggested: ${opts.join(',')}`);
+  assert(opts.includes('Cache Key Confusion'), `custom type not suggested: ${opts.join(',')}`);
   await again.close();
 });
 
@@ -772,7 +783,7 @@ await check('a comma decimal is saved as a real number', async () => {
   await page.waitForSelector('.view-head');
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  await page.selectOption('.editor-form select >> nth=0', 'time');
+  await page.click('.segment:has-text("Time")');
   await page.fill('.editor-form .num-input >> nth=0', '12,5');
   await page.click('button:text("Create goal")');
   await page.waitForTimeout(800);
@@ -833,59 +844,11 @@ await check('goal types read "Time" and "Bounty"', async () => {
   await page.waitForSelector('.view-head');
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  const opts = await page.$$eval('.editor-form select >> nth=0',
-    (ns) => [...ns[0].options].map((o) => o.textContent));
+  const opts = await page.$$eval('.segment', (ns) => ns.map((o) => o.textContent));
   assert(opts.some((o) => /Bounty/.test(o)), `expected a Bounty option: ${opts.join(',')}`);
   assert(!opts.some((o) => /Financial/.test(o)), 'the old "Financial" label is still there');
   assert(opts.some((o) => /Time/.test(o)), 'the Time option is missing');
   await page.keyboard.press('Escape');
-});
-
-await check('time-only, bounty-only and mixed months show the right charts', async () => {
-  const titles = () => page.$$eval('.panel-head h3', (ns) => ns.map((n) => n.textContent));
-
-  // Start from a clean month with no goals at all.
-  await page.evaluate(async () => {
-    const repo = await import('./../lib/repo.js');
-    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
-  });
-  await page.goto(appUrl('#goals'));
-  await page.reload();
-  await page.waitForSelector('.view-head');
-  let seen = await titles();
-  assert(!seen.some((t) => /vs Goal/.test(t)), `no goals should mean no charts: ${seen.join(' | ')}`);
-
-  const addGoal = async (type, target) => {
-    await page.evaluate(async ([t, amount]) => {
-      const repo = await import('./../lib/repo.js');
-      const m = await import('./../lib/models.js');
-      const progs = await repo.listPrograms();
-      await repo.saveGoal({ month: m.monthKeyOf(), type: t, target: amount, programId: progs[0]?.id ?? null });
-    }, [type, target]);
-    await page.reload();
-    await page.waitForSelector('.goal-row');
-  };
-
-  await addGoal('time', 40);
-  seen = await titles();
-  assert(seen.includes('Time vs Goal by Target'), 'the time chart should appear');
-  assert(!seen.includes('Bounty vs Goal by Target'), 'no bounty goal means no bounty chart');
-
-  await addGoal('money', 3000);
-  seen = await titles();
-  assert(seen.includes('Time vs Goal by Target') && seen.includes('Bounty vs Goal by Target'),
-    `both charts expected: ${seen.join(' | ')}`);
-
-  // Bounty only.
-  await page.evaluate(async () => {
-    const repo = await import('./../lib/repo.js');
-    for (const g of await repo.listGoals()) if (g.type === 'time') await repo.deleteGoal(g.id);
-  });
-  await page.reload();
-  await page.waitForSelector('.goal-row');
-  seen = await titles();
-  assert(seen.includes('Bounty vs Goal by Target'), 'the bounty chart should remain');
-  assert(!seen.includes('Time vs Goal by Target'), 'the time chart should be gone');
 });
 
 await check('bounty goal progress follows the finding, and updates at once', async () => {
@@ -924,7 +887,7 @@ await check('bounty goal progress follows the finding, and updates at once', asy
   await page.reload();
   await page.waitForSelector('.goal-row');
   row = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
-  assert(/\$0 done/.test(row), `deleting it should remove the progress: ${row}`);
+  assert(/\$0 of \$1,000/.test(row), `deleting it should remove the progress: ${row}`);
 });
 
 /* ================================================ PRIVACY: NAMES ======== */
@@ -937,19 +900,19 @@ await check('privacy mode hides program names behind stable aliases', async () =
   });
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await showAllFindings();
 
   const names = await page.evaluate(async () => {
     const repo = await import('./../lib/repo.js');
     return (await repo.listPrograms()).map((p) => p.name);
   });
 
-  const visible = await page.textContent('.panel:has(table)');
+  const visible = await page.textContent('.findings-pane');
   assert(names.some((n) => visible.includes(n)), 'names should be visible before the toggle');
 
   await page.click('#privacy-toggle');
   await page.waitForTimeout(400);
-  const hidden = await page.textContent('.panel:has(table)');
+  const hidden = await page.textContent('.findings-pane');
   for (const n of names) {
     assert(!hidden.includes(n), `program name "${n}" leaked while hidden`);
   }
@@ -958,8 +921,8 @@ await check('privacy mode hides program names behind stable aliases', async () =
   // The same alias on another screen.
   await page.goto(appUrl('#programs'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const onPrograms = await page.textContent('.table');
+  await page.waitForSelector('.program-card');
+  const onPrograms = await page.textContent('.programs-pane');
   for (const n of names) assert(!onPrograms.includes(n), `"${n}" leaked on the Programs view`);
 
   const aliasOnFindings = await page.evaluate(async () => {
@@ -974,13 +937,13 @@ await check('privacy mode hides program names behind stable aliases', async () =
   // Search still works on hidden data.
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const before = await page.$$eval('.table tbody tr', (ns) => ns.length);
-  const term = await page.$eval('.table tbody tr .link-btn',
+  await showAllFindings();
+  const before = await page.$$eval('.finding-row', (ns) => ns.length);
+  const term = await page.$eval('.finding-row .finding-title',
     (n) => n.textContent.trim().split(' ')[0]);
   await page.fill('.filter-search', term);
   await page.waitForTimeout(300);
-  const after = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  const after = await page.$$eval('.finding-row', (ns) => ns.length);
   assert(after > 0 && after <= before,
     `search must still filter while hidden (term "${term}": ${before} -> ${after})`);
   await page.fill('.filter-search', '');
@@ -988,7 +951,7 @@ await check('privacy mode hides program names behind stable aliases', async () =
   // Turning it off restores the real names.
   await page.click('#privacy-toggle');
   await page.waitForTimeout(400);
-  const restored = await page.textContent('.panel:has(table)');
+  const restored = await page.textContent('.findings-pane');
   assert(names.some((n) => restored.includes(n)), 'names must come back');
   assert(!/Program \d/.test(restored), 'aliases should be gone');
 });
@@ -1056,7 +1019,7 @@ await check('the page never scrolls — only the inner pane does', async () => {
     for (let g = 0; g < 12; g++) {
       await repo.saveGoal({ month: mk, type: g % 2 ? 'money' : 'time', target: 10 * (g + 1) });
     }
-    // One of each kind scoped to a program, so both charts have rows.
+    // One of each kind scoped to a program.
     const progs = await repo.listPrograms();
     if (progs[0]) {
       await repo.saveGoal({ month: mk, type: 'time', target: 40, programId: progs[0].id });
@@ -1067,8 +1030,8 @@ await check('the page never scrolls — only the inner pane does', async () => {
   for (const [w, h] of [[1366, 768], [1920, 1080]]) {
     await page.setViewportSize({ width: w, height: h });
     for (const [hash, sel] of [
-      ['#findings', '.table'], ['#goals', '.goal-row'],
-      ['#programs', '.table'], ['#data', '.panel'], ['#day', '.panel'],
+      ['#findings', '.finding-row'], ['#goals', '.goal-row'],
+      ['#programs', '.program-card'],
     ]) {
       await page.goto(appUrl(hash));
       await page.reload();
@@ -1092,67 +1055,39 @@ await check('the findings list scrolls inside its own pane, header stays put', a
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await showAllFindings();
 
   const pane = page.locator('.scroll-pane').first();
-  const headBefore = await page.locator('.table thead th').first().boundingBox();
+  const headBefore = await page.locator('.filter-bar').first().boundingBox();
   const canScroll = await pane.evaluate((n) => n.scrollHeight > n.clientHeight + 1);
   assert(canScroll, 'the list pane should have something to scroll');
 
-  await pane.evaluate((n) => { n.scrollTop = 400; });
+  await pane.evaluate((n) => { n.scrollTop = 350; });
   await page.waitForTimeout(250);
   const r = await page.evaluate(() => ({
     paneScrolled: document.querySelector('.scroll-pane').scrollTop,
     pageScrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
     filtersVisible: document.querySelector('.filter-search').getBoundingClientRect().top > 0,
   }));
-  const headAfter = await page.locator('.table thead th').first().boundingBox();
+  const headAfter = await page.locator('.filter-bar').first().boundingBox();
   assert(r.paneScrolled > 300, 'the pane should have scrolled');
   assert(!r.pageScrolls, 'the page must still not scroll');
   assert(r.filtersVisible, 'the filters must stay on screen');
   assert(Math.abs(headAfter.y - headBefore.y) < 2,
-    `the table header must stay sticky (${headBefore.y} -> ${headAfter.y})`);
+    `the filters must stay put (${headBefore.y} -> ${headAfter.y})`);
 });
 
-await check('goals fit one screen: list and chart side by side', async () => {
+await check('goals keep their scroll position when one is edited', async () => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(appUrl('#goals'));
   await page.reload();
   await page.waitForSelector('.goal-row');
-  const r = await page.evaluate(() => {
-    const panels = [...document.querySelectorAll('.goals-body > .panel, .goals-body > .chart-stack')];
-    const [a, b] = panels.map((n) => n.getBoundingClientRect());
-    const svg = document.querySelector('.hbar-svg');
-    const rows = document.querySelectorAll('.goal-row').length;
-    return {
-      panels: panels.length,
-      sideBySide: Boolean(a && b) && Math.abs(a.top - b.top) < 4 && b.left > a.right - 4,
-      bottomWithin: Math.max(...panels.map((n) => n.getBoundingClientRect().bottom)) <= window.innerHeight + 1,
-      barHeight: svg ? Number(svg.querySelector('rect')?.getAttribute('height')) : null,
-      rows,
-      pageScrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
-    };
-  });
-  assert(r.panels === 2, `expected list + chart, got ${r.panels}`);
-  assert(r.sideBySide, 'the two panes should sit side by side at 1366px');
-  assert(r.bottomWithin, 'both panes must fit the viewport');
-  assert(!r.pageScrolls, 'goals must not scroll the page');
-  assert(r.rows >= 12, `expected the seeded goals, got ${r.rows}`);
-  assert(r.barHeight !== null && r.barHeight <= 10, `chart bars should be thin, got ${r.barHeight}`);
-});
-
-await check('goals stack on a narrow screen', async () => {
-  await page.setViewportSize({ width: 900, height: 768 });
-  await page.goto(appUrl('#goals'));
-  await page.reload();
-  await page.waitForSelector('.goal-row');
-  const stacked = await page.evaluate(() => {
-    const [a, b] = [...document.querySelectorAll('.goals-body > .panel, .goals-body > .chart-stack')]
-      .map((n) => n.getBoundingClientRect());
-    return b.top >= a.bottom - 4;
-  });
-  assert(stacked, 'the panes should stack below 1100px');
-  await page.setViewportSize({ width: 1366, height: 768 });
+  assert(await page.$$eval('.goals-pane > .panel .goal-row', (ns) => ns.length) >= 12, 'the seeded goals are missing');
+  await page.$eval('.goals-pane', (n) => { n.scrollTop = 200; });
+  await page.waitForTimeout(100);
+  await page.click('.goal-row button:text("Edit") >> nth=4');
+  assert(await page.$eval('.goals-pane', (n) => n.scrollTop) > 0, 'the list jumped to the top');
+  await page.keyboard.press('Escape');
 });
 
 await check('the goals empty state is small', async () => {
@@ -1171,7 +1106,7 @@ await check('the goals empty state is small', async () => {
   await page.waitForSelector('.goal-row');
 });
 
-await check('the dashboard is untouched and still scrolls as a whole', async () => {
+await check('the dashboard scrolls as a whole', async () => {
   await page.goto(appUrl('#dashboard'));
   await page.reload();
   await page.waitForSelector('.stat-grid .stat');
@@ -1188,16 +1123,808 @@ await check('the dashboard is untouched and still scrolls as a whole', async () 
   assert(r.panes === 0, 'the dashboard has no inner scroll panes');
 });
 
+/* ====================================================== 2027 RELEASE === */
+
+const setTimer = (minutesAgo) => page.evaluate(async (m) => {
+  const store = await import('./../lib/store.js');
+  const a = await store.getActiveSession();
+  await store.setActiveSession({ ...a, startTime: Date.now() - m * 60000 });
+}, minutesAgo);
+
+await check('typing in the findings search keeps focus and every letter', async () => {
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await showAllFindings();
+  await page.fill('.filter-search', '');
+  await page.click('.filter-search');
+  await page.keyboard.type('bulk finding 7', { delay: 20 });
+  assert(await page.inputValue('.filter-search') === 'bulk finding 7', 'letters were lost');
+  const rows = await page.$$eval('.finding-row', (ns) => ns.length);
+  assert(rows === 1, `expected one match, got ${rows}`);
+});
+
+await check('returning to the tab does not rebuild an open form', async () => {
+  await page.click('.finding-row');
+  await page.waitForSelector('.modal textarea');
+  await page.click('.modal textarea');
+  await page.keyboard.type('half a thought');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(500);
+  await page.keyboard.type(' finished');
+  assert(await page.inputValue('.modal textarea') === 'half a thought finished', 'the form was rebuilt');
+});
+
+await check('a quick status change survives saving a form with a draft', async () => {
+  await page.click('.status-row .segment:text-is("Triaged")');
+  await page.waitForTimeout(600);
+  assert(await page.inputValue('.modal textarea') === 'half a thought finished', 'the draft was lost');
+  await page.click('button:text("Save changes")');
+  await page.waitForTimeout(500);
+  const status = await page.evaluate(async () => (await (await import('./../lib/repo.js')).listFindings())
+    .find((f) => f.title.startsWith('Bulk finding 7 ')).status);
+  assert(status === 'triaged', `status went back to ${status}`);
+  await page.keyboard.press('Escape');
+});
+
+await check('privacy mode hides finding titles', async () => {
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await showAllFindings();
+  await page.click('#privacy-toggle');
+  await page.waitForTimeout(300);
+  const html = await page.innerHTML('.findings-pane');
+  assert(!/Bulk finding/.test(html), 'a title is still in the list');
+  assert(/Finding #5\d\d/.test(html), 'expected the number instead');
+  await page.click('#privacy-toggle');
+});
+
+await check('an opened finding stays covered until Show, and only that one', async () => {
+  await page.click('#privacy-toggle');
+  await showAllFindings();
+  const open = async (n) => { await page.click(`.finding-row >> nth=${n}`); await page.waitForSelector('.modal .status-row'); };
+  await open(0);
+  assert(await page.$$eval('.modal .covered', (ns) => ns.length) === 4, 'title, type, notes and bounty must be covered');
+  assert(!(await page.isVisible('.modal .form-main input >> nth=0')), 'the title is visible');
+  await page.click('.cover-bar button');
+  assert(await page.isVisible('.modal .form-main input >> nth=0'), 'Show did not show the title');
+  await page.click('.modal .status-row .segment:text-is("Triaged")');
+  await page.waitForTimeout(400);
+  assert(!(await page.$('.cover-bar')), 'changing the status covered it again');
+  await page.keyboard.press('Escape');
+  await open(1);
+  assert(await page.$('.cover-bar'), 'another finding must still be covered');
+  await page.keyboard.press('Escape');
+});
+
+await check('the menu hides everything, a custom choice, or nothing', async () => {
+  await showAllFindings();
+  const pane = () => page.textContent('.findings-pane');
+  const kind = (label) => page.click(`.privacy-kinds button:text-is("${label}")`);
+  await page.click('#privacy-more');
+  await page.click('.privacy-mode:has-text("Hide everything")');
+  await page.waitForTimeout(300);
+  let text = await pane();
+  assert(/Finding #\d/.test(text) && !/\$\d|IDOR|XSS/.test(text), 'hide everything left something in the list');
+
+  await page.click('.privacy-mode:has-text("Custom")');
+  await kind('Amounts');
+  await page.waitForTimeout(300);
+  text = await pane();
+  assert(/Finding #\d/.test(text) && !/••••/.test(text), 'names only: amounts must show');
+  await kind('Amounts');
+  await kind('Programs & findings');
+  await page.waitForTimeout(300);
+  text = await pane();
+  assert(!/Finding #\d/.test(text) && !/\$\d/.test(text), 'amounts only: names must show and amounts must not');
+
+  // The choice is stored, and the eye goes back to it.
+  await page.waitForTimeout(300);
+  await page.reload();
+  await page.waitForSelector('#privacy-toggle[aria-pressed="true"]');
+  assert(/Hidden: Amounts\./.test(await page.getAttribute('#privacy-toggle', 'title')), 'the custom choice was lost');
+  await page.click('#privacy-toggle');
+  await page.click('#privacy-toggle');
+  assert(/Hidden: Amounts\./.test(await page.getAttribute('#privacy-toggle', 'title')), 'the eye forgot the custom choice');
+
+  // Unpicking the last kind means nothing is hidden, and the button says so.
+  await page.click('#privacy-more');
+  await kind('Amounts');
+  await page.waitForSelector('#privacy-toggle[aria-pressed="false"]');
+  await page.click('.privacy-mode:has-text("Hide everything")');
+  await page.click('.privacy-mode:has-text("Show everything")');
+  await page.keyboard.press('Escape');
+  assert(!(await page.isVisible('.privacy-menu')), 'Escape must close the menu');
+});
+
+await check('findings open from quarter to month, week and day', async () => {
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.quarter-card.is-open');
+  assert(await page.$$eval('.quarter-card', (ns) => ns.length) === 4, 'expected four quarters');
+  const tops = await page.$$eval('.quarter-card', (ns) => ns.map((n) => n.getBoundingClientRect().top));
+  assert(new Set(tops).size === 1, 'the quarters must sit side by side');
+  assert(await page.$$eval('.month-card', (ns) => ns.length) === 3, 'expected three months');
+
+  const shown = () => page.$$eval('.finding-row', (ns) => ns.length);
+  const promised = async (sel) => Number(/(\d+) finding/.exec(await page.getAttribute(sel, 'title'))[1]);
+  for (const level of ['.month-name', '.cal-week', '.cal-day']) {
+    const sel = `${level}:not([disabled])`;
+    const n = await promised(sel);
+    await page.click(sel);
+    assert(await page.$(`${level}.is-on`), `${level} is not marked`);
+    assert(await shown() === n, `${level} promised ${n}, showed ${await shown()}`);
+  }
+  await page.click('.quarter-card.is-open');
+  assert(!(await page.$('.month-card')) && await shown() === 0, 'clicking an open quarter must close it');
+  await page.click('.quarter-card:not(.is-empty):not([disabled])');
+  assert(await page.$('.month-card'), 'the quarter did not open again');
+});
+
+await check('bug type and severity are one click, and the URL field is gone', async () => {
+  await page.click('button:text("+ New finding")');
+  const picks = await page.$$eval('.modal .quick-pick', (ns) => ns.map((n) => n.textContent));
+  assert(['IDOR', 'XSS', 'SSRF', 'Race Condition', 'XXE'].every((t) => picks.includes(t)), `types missing: ${picks}`);
+  await page.click('.modal .quick-pick:text-is("SSRF")');
+  assert(await page.inputValue('.modal .combo-input') === 'SSRF', 'the choice did not fill the field');
+  assert(await page.$('.quick-pick.is-on:text-is("SSRF")'), 'the choice is not marked');
+  assert(!/Reference URL/i.test(await page.textContent('.modal')), 'the URL field is still there');
+
+  // Both picks are part of the draft and come back marked.
+  await page.click('.segment:text-is("High")');
+  await page.waitForTimeout(500);
+  await page.click('.modal-foot button:text("Close")');
+  await page.click('button:text("+ New finding")');
+  await page.waitForSelector('.segment.is-on:text-is("High")');
+  await page.waitForSelector('.quick-pick.is-on:text-is("SSRF")');
+  await page.fill('.modal input >> nth=0', 'Picked with buttons');
+  await page.click('button:text("Create finding")');
+  await page.waitForTimeout(500);
+  const saved = await page.evaluate(async () => (await (await import('./../lib/repo.js')).listFindings())
+    .find((f) => f.title === 'Picked with buttons'));
+  assert(saved.type === 'SSRF' && saved.severity === 'high', JSON.stringify(saved));
+  await page.click('.modal-foot button:text("Close")');
+  assert(await page.$('.finding-title:text("Picked with buttons")'), 'the new finding is not in view');
+});
+
+await check('a URL saved earlier survives an edit and is still shown', async () => {
+  const id = await page.evaluate(async () => (await (await import('./../lib/repo.js'))
+    .createFinding({ title: 'Has a link', url: 'https://example.com/report/1' })).id);
+  await page.reload();
+  await showAllFindings();
+  await page.click('.finding-row:has-text("Has a link")');
+  assert(await page.getAttribute('.modal .hint a', 'href') === 'https://example.com/report/1', 'link not shown');
+  await page.fill('.modal textarea', 'edited');
+  await page.click('button:text("Save changes")');
+  await page.waitForTimeout(500);
+  const saved = await page.evaluate(async (fid) => (await import('./../lib/repo.js')).getFinding(fid), id);
+  assert(saved.notes === 'edited' && saved.url === 'https://example.com/report/1', `url became "${saved.url}"`);
+  await page.click('.modal-foot button:text("Close")');
+});
+
+await check('a program card opens its own page, and Back returns to the cards', async () => {
+  await page.goto(appUrl('#programs'));
+  await page.reload();
+  await page.waitForSelector('.program-card');
+  await page.click('.program-card:has-text("Acme Corp")'); // anywhere on the card
+  await page.waitForSelector('.program-title h2:text("Acme Corp")');
+  assert(/#programs\/p_/.test(page.url()), `no address of its own: ${page.url()}`);
+  assert(await page.$('.map-day.is-selected') && await page.$('.session-card'), 'the map must open on a day worked');
+  await page.click('button:text("+ New finding")');
+  const chosen = await page.$eval('.finding-form .form-side select', (n) => n.selectedOptions[0].textContent);
+  assert(chosen === 'Acme Corp', `new finding should be for this program, got ${chosen}`);
+  await page.click('.modal-foot button:text("Close")');
+  const top = await page.$eval('.programs-pane', (n) => { n.scrollTop = 200; return n.scrollTop; });
+  await page.waitForTimeout(100);
+  await page.click('.programs-pane .finding-row');
+  assert(await page.$eval('.programs-pane', (n) => n.scrollTop) === top, 'opening a finding lost the scroll position');
+  await page.click('.modal-foot button:text("Close")');
+  await page.goBack();
+  await page.waitForSelector('.program-card');
+});
+
+await check('a program keeps its platform, payout and scope, and links to its page', async () => {
+  await page.click('button:text("+ New program")');
+  await page.fill('.modal input >> nth=0', 'Initech');
+  await page.click('.segment:text-is("Bugcrowd")');
+  await page.fill('.modal input[placeholder^="https"]', 'bugcrowd.com/initech');
+  await page.fill('.modal input[placeholder*="$100"]', '$150 - $4,500');
+  await page.fill('.modal textarea >> nth=0', '*.initech.example');
+  await page.click('button:text("Create program")');
+  const card = '.program-card:has-text("Initech")';
+  await page.waitForSelector(card);
+  assert(/Bugcrowd/.test(await page.textContent(card)), 'platform missing');
+  assert(await page.getAttribute(`${card} .program-link`, 'href') === 'https://bugcrowd.com/initech', 'link is wrong');
+  await page.click(`${card} .program-name`);
+  const about = await page.textContent('.program-about');
+  assert(/\$150 - \$4,500/.test(about) && /\*\.initech\.example/.test(about), `about: ${about}`);
+  await page.click('#privacy-toggle');
+  const hidden = await page.textContent('#view');
+  assert(!/initech|4,500/i.test(hidden) && !(await page.$('.program-link')), 'leaked in privacy mode');
+  await page.click('#privacy-toggle');
+});
+
+await check('the timer starts and stops from a program card', async () => {
+  await page.click('.program-title a:text("Programs")');
+  await page.click('.program-card:has-text("Initech") .program-timer.go');
+  await page.waitForSelector('.program-card.is-running:has-text("Initech") .program-timer.stop');
+  assert(await page.$$eval('.program-timer.go:not([disabled])', (ns) => ns.length) === 0, 'a second timer could start');
+  await page.click('.program-timer.stop');
+  await page.waitForSelector('.program-card.is-running', { state: 'detached' });
+});
+
+await check('inactive programs are folded away, and the order is remembered', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const p = (await repo.listPrograms()).find((x) => x.name === 'Initech');
+    await repo.saveProgram({ ...p, active: false });
+  });
+  await page.click('.period-btn:text("Bounty")');
+  await page.waitForTimeout(200);
+  await page.reload();
+  await page.waitForSelector('.programs-inactive');
+  assert(!(await page.isVisible('.program-card:has-text("Initech")')), 'inactive program should be folded');
+  assert(await page.$('.period-btn.is-active:text("Bounty")'), 'the order was not remembered');
+  await page.click('.programs-inactive summary');
+  assert(await page.isVisible('.program-card:has-text("Initech")'), 'inactive program should unfold');
+});
+
+await check('a session can be added by hand, edited, and moves with its date', async () => {
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('button:text("+ Add session")');
+  const day = await page.evaluate(() => {
+    const d = new Date(Date.now() - 3 * 86400000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  await page.fill('.modal input[type=date]', day);
+  await page.fill('.modal input[type=time] >> nth=0', '23:30');
+  await page.fill('.modal input[type=time] >> nth=1', '00:45');
+  await page.click('.modal-foot button:text("Add session")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  await page.goto(appUrl(`#day/${day}`));
+  await page.waitForTimeout(300);
+  const row = page.locator('.session-card', { hasText: '23:30 → 00:45' });
+  assert(/1h 15m/.test(await row.textContent()), 'a session past midnight should be 1h 15m');
+
+  await row.click();
+  await page.fill('.modal input[type=time] >> nth=1', '23:50');
+  await page.click('button:text("Save session")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(/20m/.test(await page.locator('.session-card', { hasText: '23:30 → 23:50' }).textContent()), 'edit not applied');
+
+  await page.locator('.session-card', { hasText: '23:30 → 23:50' }).click();
+  page.once('dialog', (d) => d.accept());
+  await page.click('.modal-foot button:text("Delete")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(await page.locator('.session-card', { hasText: '23:30 → 23:50' }).count() === 0, 'delete not applied');
+});
+
+await check('a session cannot end in the future', async () => {
+  const message = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    return repo.createSession({ startTime: Date.now(), endTime: Date.now() + 3600000 }).then(() => 'saved', (e) => e.message);
+  });
+  assert(/future/.test(message), message);
+});
+
+await check('the dashboard starts and stops the timer', async () => {
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('.timer-btn.go');
+  await page.waitForSelector('.timer-btn.stop');
+  await setTimer(10);
+  await page.waitForTimeout(300);
+  assert(/00:10:/.test(await page.textContent('.timer-clock')), 'the clock should follow the stored start');
+  await page.click('.timer-btn.stop');
+  await page.waitForSelector('.timer-btn.go');
+});
+
+await check('Study times a topic and leaves the hunting picks alone', async () => {
+  await page.goto(appUrl('#study'));
+  await page.reload();
+  const before = await page.evaluate(async () => (await (await import('./../lib/store.js')).getPrefs()).lastActivity);
+  await page.fill('.timer-bar .combo-input', 'OAuth flows');
+  await page.keyboard.press('Escape');
+  await page.click('.timer-btn.go');
+  await page.waitForSelector('.timer-btn.stop');
+  await setTimer(25);
+  await page.click('.timer-btn.stop');
+  await page.waitForSelector('.timer-btn.go');
+  await page.waitForTimeout(300);
+  const topics = await page.textContent('.panel:has(h3:text("Time by Topic"))');
+  assert(/OAuth flows\s*25m/.test(topics), `topic time missing: ${topics}`);
+  assert(await page.$$eval('.map-study .map-grid button', (ns) => ns.length) > 0, 'the study map should mark the day');
+  await page.click('.map-study .map-grid button >> nth=0');
+  await page.waitForTimeout(200);
+  assert(/study/.test(page.url()), 'picking a day must stay on Study');
+  assert(await page.locator('.map-detail .session-card').count() > 0, 'the picked day should list its sessions');
+  const after = await page.evaluate(async () => (await (await import('./../lib/store.js')).getPrefs()).lastActivity);
+  assert(after === before, `the popup would now default to ${after}`);
+});
+
+await check('the popup switches between Hunt and Study', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-topic');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#mode-hunt');
+  assert(!(await pop.isVisible('#topic')), 'topic shown for Hunt');
+  assert(!(await pop.isVisible('#activity-field .segment:text-is("Study")')), 'Study is offered as a kind of hunting');
+  await pop.click('#activity-field .segment:text-is("Recon")');
+  await pop.click('#mode-study');
+  assert(await pop.isVisible('#topic'), 'topic missing for Study');
+  assert(!(await pop.isVisible('#program')) && !(await pop.isVisible('#activity-field')), 'hunting fields shown for Study');
+  await pop.click('#mode-hunt');
+  assert(await pop.inputValue('#activity') === 'recon', 'going back forgot the hunting activity');
+  await pop.close();
+});
+
+await check('the popup continues recent work, switches it and keeps its note', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-recent');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('.recent-start');
+  assert((await pop.$$('.recent-start')).length <= 3, 'too many shortcuts');
+  assert(!(await pop.$('#open-findings')) && !(await pop.$('#open-programs')), 'the bottom links should be gone');
+  await pop.click('.recent-start >> nth=0');
+  await pop.waitForSelector('#view-running:not([hidden])');
+  const running = await pop.evaluate(async () => (await import('../lib/store.js')).getActiveSession());
+
+  await pop.fill('#note', 'checked the login flow');
+  await pop.waitForTimeout(200);
+  await pop.reload(); // the popup closes at any click outside
+  await pop.waitForSelector('#view-running:not([hidden])');
+  await pop.waitForFunction(() => document.getElementById('note').value === 'checked the login flow');
+
+  await pop.click('#switch');
+  await pop.click('#switch-cancel');
+  assert(await pop.isVisible('#view-running'), 'Back should return to the timer');
+  await pop.evaluate(async () => {
+    const store = await import('../lib/store.js');
+    const active = await store.getActiveSession();
+    await store.setActiveSession({ ...active, startTime: active.startTime - 5 * 60_000 });
+  });
+  await pop.click('#switch');
+  await pop.click('#mode-study');
+  await pop.fill('#topic', 'Switch topic');
+  await pop.click('#start');
+  await pop.waitForSelector('#running-label:text-is("STUDYING")');
+  const { saved, active, prefs } = await pop.evaluate(async (id) => {
+    const repo = await import('../lib/repo.js');
+    const store = await import('../lib/store.js');
+    return {
+      saved: (await repo.listSessions()).find((s) => s.id === id),
+      active: await store.getActiveSession(), prefs: await store.getPrefs(),
+    };
+  }, running.id);
+  assert(saved?.note === 'checked the login flow', `the note was not saved: ${JSON.stringify(saved)}`);
+  assert(active.topic === 'Switch topic' && active.programId === null, 'the new session is wrong');
+  assert(await pop.inputValue('#note') === '', 'the old note moved to the new session');
+  assert(running.activity === 'study' || prefs.lastProgramId === running.programId, 'studying forgot the last program');
+  await pop.evaluate(async () => (await import('../lib/repo.js')).cancelSession());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.click('#mode-hunt');
+  await pop.waitForTimeout(200);
+  await pop.close();
+});
+
+await check('a bounty typed with separators is understood, and nonsense is refused', async () => {
+  await page.goto(appUrl('#findings'));
+  await showAllFindings();
+  await page.click('.finding-row >> nth=0');
+  const bounty = '.modal .bounty-row input';
+  const original = await page.inputValue(bounty);
+  await page.fill(bounty, 'abc');
+  await page.click('.modal button:text-is("Save changes")');
+  await page.waitForSelector('.toast:has-text("Bounty must be a number")');
+  for (const [typed, stored] of [['1,250.50', '1250.5'], ['12,5', '12.5'], [original, original]]) {
+    await page.fill(bounty, typed);
+    await page.click('.modal button:text-is("Save changes")');
+    await page.waitForFunction(([q, v]) => document.querySelector(q)?.value === v, [bounty, stored]);
+  }
+  await page.keyboard.press('Escape');
+});
+
+await check('a program in a goal or a running timer is kept, and a vanished one is not saved', async () => {
+  const r = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const db = await import('./../lib/db.js');
+    const store = await import('./../lib/store.js');
+    const refusal = (id) => repo.deleteProgram(id).then(() => null, (err) => err.message);
+    const program = await repo.saveProgram({ name: 'Short lived' });
+    const goal = await repo.saveGoal({ type: 'time', month: '2027-01', target: 5, programId: program.id });
+    const withGoal = await refusal(program.id);
+    await repo.deleteGoal(goal.id);
+    const active = await repo.startSession({ programId: program.id, activity: 'hunt', remember: false });
+    const running = await refusal(program.id);
+    await store.setActiveSession({ ...active, startTime: active.startTime - 5 * 60_000 });
+    await db.remove('programs', program.id); // what an import or erase does
+    const { session } = await repo.stopSession();
+    await repo.deleteSession(session.id);
+    return { withGoal, running, programId: session.programId };
+  });
+  assert(/1 goal/.test(r.withGoal), `deleted under a goal: ${r.withGoal}`);
+  assert(/running timer/.test(r.running), `deleted under the timer: ${r.running}`);
+  assert(r.programId === null, 'the session points at a program that is gone');
+});
+
+await check('quarterly goals, new measures and a suggested target', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const db = await import('./../lib/db.js');
+    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); d.setHours(9, 0, 0, 0);
+    const { makeSession } = await import('./../lib/models.js');
+    await db.put('sessions', makeSession({ id: 's_last_month', activity: 'hunt', startTime: d.getTime(), endTime: d.getTime() + 20 * 3600000 }));
+  });
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.click('button:text("+ New Goal")');
+  await page.click('.goal-suggestion button');
+  const suggested = await page.inputValue('.editor-form .num-input >> nth=0');
+  assert(Number(suggested) >= 20, `expected a target above last month's 20h, got ${suggested}`);
+  await page.click('.segment:has-text("Every time")');
+  await page.click('button:text("Create goal")');
+  await page.waitForSelector('.goal-row:has-text("repeats")');
+
+  await page.click('button:text("+ Quarterly goal")');
+  await page.click('.segment:has-text("Reports")');
+  await page.fill('.editor-form .num-input >> nth=0', '2.5');
+  await page.click('button:text("Create goal")');
+  assert(await page.$('.modal'), 'half a report must be refused');
+  await page.fill('.editor-form .num-input >> nth=0', '500');
+  await page.click('button:text("Create goal")');
+  const card = '.panel:has(h3:text("Quarterly")) .goal-row';
+  await page.waitForSelector(card);
+  assert(/of 500 reports/.test(await page.textContent(card)), await page.textContent(card));
+});
+
+await check('a repeating goal turns up in the new month, with its history', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const { shiftPeriod } = await import('./../lib/goals.js');
+    const { monthKeyOf } = await import('./../lib/models.js');
+    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
+    await repo.saveGoal({ month: shiftPeriod(monthKeyOf(), -2), type: 'time', target: 5, repeat: true });
+  });
+  await page.reload();
+  await page.waitForSelector('.goal-row:has-text("of 5h 0m")');
+  assert(await page.$$eval('.history-cell[title]', (ns) => ns.length) === 3, 'expected three months of history');
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  assert(await page.evaluate(async () => (await (await import('./../lib/repo.js')).listGoals()).length) === 3, 'goals were added twice');
+  await page.click('.history-cell[title] >> nth=0');
+  await page.waitForSelector('button:text("This month")');
+});
+
+await check('a yearly goal can be set and shows progress', async () => {
+  await page.goto(appUrl('#year'));
+  await page.reload();
+  await page.click('button:text("+ Yearly goal")');
+  await page.fill('.modal .num-input >> nth=0', '1000');
+  await page.click('button:text("Create goal")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(/1000h 0m/.test(await page.textContent('.goal-row')), 'yearly goal missing');
+  assert(await page.$$eval('.map-grid .map-day', (ns) => ns.length) >= 365, 'the map should cover the year');
+});
+
+await check('other currencies stay out of totals until a rate is set', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const f = await repo.createFinding({ title: 'Euro bug', currency: 'EUR', bounty: 100 });
+    await repo.updateFinding(f.id, { status: 'paid' });
+  });
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('.period-btn:text("Today")');
+  const bounty = async () => page.$eval('.stat:has(.stat-label:text("Paid Bounty")) .stat-value',
+    (n) => Number(n.textContent.replace(/[^\d.]/g, '')));
+  const before = await bounty();
+  assert(/€100/.test(await page.textContent('.currency-note')), 'the left-out amount must be stated');
+  await page.goto(appUrl('#settings'));
+  await page.fill('.field:has(label:text("1 EUR in USD")) input', '1.5');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(await bounty() === before + 150, `expected ${before + 150}, got ${await bounty()}`);
+  assert(!(await page.$('.currency-note')), 'the note should be gone');
+});
+
+/* ------------------------------------------------- settings and backups -- */
+
+await check('activities are edited from their chips', async () => {
+  await page.goto(appUrl('#settings/activities'));
+  await page.click('.activity-chip:has-text("Recon")');
+  await page.fill('.settings-block input[type="text"]', 'Recon X');
+  await page.click('.swatch >> nth=2');
+  await page.click('.settings-block button:text-is("Save")');
+  await page.waitForSelector('.activity-chip:has-text("Recon X")');
+  const saved = await page.evaluate(async () => (await (await import('./../lib/db.js')).getSettings())
+    .activities.find((a) => a.id === 'recon'));
+  assert(saved.label === 'Recon X' && saved.color === '#a3e635', JSON.stringify(saved));
+});
+
+await check('importing previews first, and can be undone', async () => {
+  await page.click('.settings-tabs button:text("Backup")');
+  const counts = () => page.evaluate(async () => (await (await import('./../lib/backup.js')).buildBackup()).counts);
+  const before = await counts();
+  const payload = await page.evaluate(async () => {
+    const b = await (await import('./../lib/backup.js')).buildBackup();
+    b.data.sessions = b.data.sessions.slice(0, 1);
+    return JSON.stringify(b);
+  });
+  const pick = (buffer) => page.setInputFiles('input[type="file"]', { name: 'old.json', mimeType: 'application/json', buffer: Buffer.from(buffer) });
+  await pick(payload);
+  await page.waitForSelector('.settings-block:has-text("Import this backup?")');
+  assert((await counts()).sessions === before.sessions, 'picking a file must not import it');
+  assert(/older or smaller/.test(await page.textContent('.settings-body')), 'a smaller backup must be pointed out');
+  await page.click('button:text("Replace my data")');
+  await page.waitForSelector('.undo-strip');
+  assert((await counts()).sessions === 1, 'import did not replace the sessions');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.undo-strip button:text-is("Undo")');
+  await page.waitForSelector('.undo-strip', { state: 'detached' });
+  assert(JSON.stringify(await counts()) === JSON.stringify(before), 'undo did not bring everything back');
+});
+
+await check('an import that fails halfway changes nothing', async () => {
+  const r = await page.evaluate(async () => {
+    const { buildBackup } = await import('./../lib/backup.js');
+    const { replaceAll } = await import('./../lib/db.js');
+    const before = JSON.stringify((await buildBackup()).data);
+    let message = null;
+    // A row the database cannot store, after good ones.
+    try { await replaceAll({ sessions: [{ id: 'a' }], goals: [{ nope: 1 }] }, 'import'); } catch (e) { message = e.message; }
+    return { message, same: before === JSON.stringify((await buildBackup()).data) };
+  });
+  assert(r.message && r.same, JSON.stringify(r));
+});
+
+await check('erasing needs the word typed, and can be undone', async () => {
+  await page.click('.erase summary');
+  const erase = '.erase button';
+  assert(await page.isDisabled(erase), 'erase must start disabled');
+  await page.fill('.erase input', 'erase');
+  await page.click(erase);
+  await page.waitForSelector('.undo-strip:has-text("erased")');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.undo-strip button:text-is("Undo")');
+  await page.waitForSelector('.undo-strip', { state: 'detached' });
+  await page.keyboard.press('Escape');
+});
+
+await check('the dashboard asks for a backup only when one is overdue', async () => {
+  const set = (days) => page.evaluate((d) => import('./../lib/store.js')
+    .then((s) => s.setBackupState({ auto: false, lastAt: Date.now() - d * 86400000 })), days);
+  await set(12);
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  assert(/12 days ago/.test(await page.textContent('.backup-reminder')), 'reminder missing');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('.backup-reminder button')]);
+  assert(/^bug-hunt-tracker-\d{8}\.json$/.test(file.suggestedFilename()), file.suggestedFilename());
+  await page.waitForSelector('.backup-reminder', { state: 'detached' });
+});
+
+await check('the weekly backup saves a file once it is due', async () => {
+  await page.evaluate(() => import('./../lib/store.js').then((s) => s.setBackupState({ auto: false, lastAt: 1, triedAt: null })));
+  // Switching it on is what makes the worker look right away.
+  await page.evaluate(() => import('./../lib/store.js').then((s) => s.setBackupState({ auto: true })));
+  // An async predicate counts as true at once in waitForFunction, so poll here.
+  let state;
+  for (let i = 0; i < 50; i += 1) {
+    state = await page.evaluate(async () => (await import('./../lib/store.js')).getBackupState());
+    if (state.lastKind === 'auto' || state.error) break;
+    await page.waitForTimeout(200);
+  }
+  assert(state.lastKind === 'auto' && !state.error && state.lastAt > Date.now() - 20000, JSON.stringify(state));
+});
+
+/* ---------------------------------------------------------------- theme -- */
+
+const cssVar = (p, name) => p.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+const storedTheme = () => page.evaluate(async () => (await (await import('./../lib/db.js')).getSettings()).theme);
+const setInput = (sel, value) => page.$eval(sel, (n, v) => {
+  n.value = v;
+  n.dispatchEvent(new Event('input', { bubbles: true }));
+  n.dispatchEvent(new Event('change', { bubbles: true }));
+}, value);
+
+await check('theme: a glass style, a ready theme and a mix all show at once and are kept', async () => {
+  await page.goto(appUrl('#theme'));
+  await page.waitForSelector('.theme-page');
+  assert(await cssVar(page, '--bg') === '#1b1d21', 'the default must be Graphite');
+  await page.click('[data-k="glass-liquid"]');
+  assert(await page.evaluate(() => document.documentElement.dataset.glass) === 'liquid', 'glass style not applied');
+  await page.click('[data-k="preset-ocean"]');
+  assert(await cssVar(page, '--accent') === '#5ec2ff', 'ready theme not applied');
+  const preview = await page.textContent('.theme-preview');
+  assert(!/[1-9]/.test(preview), `the preview shows numbers that look like real data: ${preview}`);
+  await page.click('[data-k="part-charts"]');
+  await page.selectOption('[data-k="part-charts-from"]', 'sunset');
+  await setInput('[data-k="color-study"]', '#12e0a0');
+  assert(await cssVar(page, '--study') === '#12e0a0' && await cssVar(page, '--chart') === '#ffa033', 'mix not applied');
+  await page.waitForTimeout(150);
+  const kept = await storedTheme();
+  assert(kept.parts.charts.from === 'sunset' && kept.parts.charts.colors.study === '#12e0a0' && kept.parts.text.from === 'ocean', JSON.stringify(kept));
+
+  // Switching the glass of a mix keeps its colours.
+  await page.click('[data-k="glass-mac"]');
+  assert(await cssVar(page, '--study') === '#12e0a0', 'the mix was lost with the glass style');
+  await page.click('[data-k="undo"]');
+  await page.waitForTimeout(150);
+  await page.reload();
+  await page.waitForSelector('.theme-page');
+  assert(await page.evaluate(() => document.documentElement.dataset.glass) === 'liquid', 'undo was not saved');
+});
+
+await check('theme: the toolbar badge changes with it', async () => {
+  const [sw] = session.ctx.serviceWorkers();
+  const colors = () => sw.evaluate(async () => [await chrome.action.getBadgeBackgroundColor({}), await chrome.action.getBadgeTextColor({})].join());
+  const before = await colors();
+  await page.click('[data-k="glass-vivid"]');
+  await page.click('[data-k="preset-52hz"]');
+  await page.waitForTimeout(200);
+  assert(await colors() === '32,34,79,255,255,201,138,255', `badge is ${await colors()}`);
+  await page.click('[data-k="undo"]');
+  await page.click('[data-k="undo"]');
+  await page.waitForTimeout(200);
+  assert(await colors() === before, 'undo left the badge behind');
+});
+
+await check('theme: an icon can be chosen, and stays through a change of theme', async () => {
+  const shown = (p) => p.evaluate(() => getComputedStyle(document.querySelector('.app-icon')).backgroundImage);
+  const start = await shown(page);
+  await page.click('[data-k="icon-lagoon"]');
+  const lagoon = await shown(page);
+  assert(lagoon !== start && /11, 152, 134/.test(lagoon), lagoon);
+  await page.click('[data-k="glass-vivid"]');
+  assert(await shown(page) === lagoon, 'the theme changed the chosen icon');
+  await page.waitForTimeout(150);
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-icon');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  assert(await shown(pop) === lagoon, 'the popup has another icon');
+  await pop.close();
+  await page.click('[data-k="undo"]');
+  await page.click('[data-k="undo"]');
+  assert(await shown(page) === start && await page.getAttribute('[data-k="icon-theme"]', 'aria-pressed') === 'true', 'undo did not bring the icon back');
+  await page.waitForTimeout(150);
+});
+
+await check('theme: the popup wears it from its first paint', async () => {
+  // Without the page's own script, only the boot copy can have painted this.
+  const first = await session.ctx.newPage();
+  await first.route('**/popup.js', (r) => r.fulfill({ contentType: 'text/javascript', body: '' }));
+  await first.goto(popupUrl());
+  assert(await cssVar(first, '--study') === '#12e0a0', 'the first paint is the default theme');
+  await first.close();
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-theme');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  assert(await cssVar(pop, '--accent') === '#5ec2ff', 'popup not themed');
+  await pop.close();
+});
+
+await check('theme: Vivid paints with gradients, and its light theme is light everywhere', async () => {
+  await page.click('[data-k="glass-vivid"]');
+  await page.click('[data-k="preset-daylight"]');
+  await page.waitForTimeout(150);
+  const seen = await page.evaluate(() => ({
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+    bar: getComputedStyle(document.querySelector('.chart-svg rect[fill="var(--chart)"]')).fill,
+    active: getComputedStyle(document.querySelector('.nav-btn.is-active')).backgroundImage,
+    maps: ['.map-legend:not(.map-study)', '.map-study'].map((m) => getComputedStyle(document.querySelector(`${m} .level-4`)).backgroundColor),
+  }));
+  assert(seen.maps[0] === 'rgb(255, 95, 168)' && seen.maps[1] === 'rgb(224, 138, 0)', `hunt and study maps: ${seen.maps}`);
+  assert(seen.scheme === 'light' && /paint-bars/.test(seen.bar) && /gradient/.test(seen.active), JSON.stringify(seen));
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-light');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  const popup = await pop.evaluate(() => [document.documentElement.dataset.scheme, getComputedStyle(document.documentElement).backgroundColor]);
+  assert(popup[0] === 'light' && popup[1] === 'rgb(238, 241, 255)', JSON.stringify(popup));
+  await pop.close();
+  await page.click('[data-k="preset-neon"]');
+  assert(await page.evaluate(() => document.documentElement.dataset.scheme) === 'dark', 'still light');
+});
+
+await check('theme: 52_hz puts the name in the sky, and gives way where there is no room', async () => {
+  await page.click('[data-k="preset-52hz"]');
+  const name = () => page.evaluate(() => {
+    const head = document.querySelector('.view-head');
+    const style = getComputedStyle(head, '::after');
+    const at = () => { const c = head.lastElementChild.getBoundingClientRect(); return `${c.left},${c.top}`; };
+    const withName = at();
+    document.documentElement.dataset.scene = '';
+    const without = at();
+    document.documentElement.dataset.scene = 'stars';
+    return { width: parseFloat(style.width), image: style.backgroundImage, withName, without };
+  });
+  const wide = await name();
+  assert(wide.withName === wide.without && wide.width > 100 && /52hz\.svg/.test(wide.image), JSON.stringify(wide));
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-52hz');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  const signed = await pop.evaluate(() => [getComputedStyle(document.querySelector('.brand'), '::after').backgroundImage,
+    getComputedStyle(document.documentElement).backgroundImage, document.documentElement.scrollWidth <= innerWidth]);
+  assert(/52hz-small/.test(signed[0]) && /stars\.svg/.test(signed[1]) && signed[2], signed.join());
+  await pop.close();
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.evaluate(() => { location.hash = '#findings'; });
+  await page.waitForSelector('.view-head h2:text("Findings")');
+  const tight = await name();
+  assert(tight.withName === tight.without, `the name pushed the controls: ${JSON.stringify(tight)}`);
+  await page.setViewportSize(size);
+  await page.evaluate(() => { location.hash = '#theme'; });
+  await page.waitForSelector('.theme-page');
+  await page.click('[data-k="preset-neon"]');
+  assert(/none|normal/.test(await page.evaluate(() => getComputedStyle(document.querySelector('.view-head'), '::after').content)), 'the name stayed behind');
+});
+
+await check('theme: a hard to read colour is flagged and one click fixes it', async () => {
+  await page.click('[data-k="part-money"]');
+  await setInput('[data-k="color-money"]', '#0a4a28');
+  await page.waitForSelector('.theme-warning');
+  await page.click('[data-k="fix-money"]');
+  await page.waitForSelector('.theme-warning', { state: 'detached' });
+  assert(await cssVar(page, '--money') !== '#0a4a28', 'colour unchanged');
+});
+
+await check('theme: a mix is saved under a name, travels in a backup and can be deleted', async () => {
+  await page.click('[data-k="save-as"]');
+  await page.fill('[data-k="name"]', 'Night shift');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.theme-own:has-text("Night shift")');
+  const mine = await cssVar(page, '--money');
+  await page.click('[data-k="reset"]');
+  assert(await cssVar(page, '--bg') === '#1b1d21', 'reset did not go back to Graphite');
+  await page.waitForTimeout(150);
+  const after = await page.evaluate(async () => {
+    const B = await import('./../lib/backup.js');
+    const db = await import('./../lib/db.js');
+    const file = JSON.parse(JSON.stringify(await B.buildBackup()));
+    await db.saveSettings({ savedThemes: [] });
+    await B.restoreBackup(file);
+    const back = (await db.getSettings()).savedThemes.map((t) => t.name);
+    // A file from before themes must leave the look alone.
+    delete file.data.settings.theme;
+    delete file.data.settings.savedThemes;
+    await B.restoreBackup(file);
+    const old = (await db.getSettings()).savedThemes.map((t) => t.name);
+    await db.dropUndo();
+    return { back, old };
+  });
+  assert(String(after.back) === 'Night shift' && String(after.old) === 'Night shift', JSON.stringify(after));
+  await page.reload();
+  await page.click('.theme-own .theme-tile');
+  assert(await cssVar(page, '--money') === mine, 'the saved theme came back different');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.theme-delete');
+  await page.waitForSelector('.theme-own', { state: 'detached' });
+  await page.click('[data-k="reset"]');
+  await page.waitForTimeout(150);
+});
+
 /* ------------------------------------------------------------ integrity -- */
 
 await check('every view still renders', async () => {
   for (const [hash, sel, label] of [
     ['#dashboard', '.stat-grid .stat', 'Dashboard'],
-    ['#day', '.stat-grid .stat', 'Day'],
-    ['#findings', '.table tbody tr', 'Findings'],
-    ['#programs', '.table tbody tr', 'Programs'],
+    ['#day', '.day-panel', 'Day (old link)'],
+    ['#study', '.stat-grid .stat', 'Study'],
+    ['#year', '.map-grid', 'Year'],
+    ['#analytics', '.stat-grid .stat', 'Analytics'],
+    ['#findings', '.finding-row', 'Findings'],
+    ['#programs', '.program-card', 'Programs'],
     ['#goals', '.view-head', 'Goals'],
-    ['#data', '.panel', 'Data'],
+    ['#theme', '.theme-preview', 'Theme'],
+    ['#settings', '.settings-block', 'Settings'],
+    ['#data', '.settings-block', 'Data (old link)'],
   ]) {
     await page.goto(appUrl(hash));
     await page.waitForSelector(sel, { timeout: 10000 }).catch(() => { throw new Error(`${label} did not render`); });

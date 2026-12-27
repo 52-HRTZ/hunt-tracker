@@ -4,29 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bug Hunt Tracker</title>
+  <script src="theme-boot.js"></script>
   <link rel="stylesheet" href="../styles/base.css">
   <link rel="stylesheet" href="app.css">
 </head>
 <body class="app">
+  <!-- The Vivid style's gradients. A chart points at them from app.css. -->
+  <svg class="paint" aria-hidden="true">
+    <linearGradient id="paint-bars" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="130">
+      <stop offset="0"/><stop offset="0.5"/><stop offset="1"/>
+    </linearGradient>
+    <linearGradient id="paint-ring" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="80" y2="80">
+      <stop offset="0"/><stop offset="0.55"/><stop offset="1"/>
+    </linearGradient>
+  </svg>
+
   <header class="app-head">
     <div class="app-brand">
-      <span class="brand-mark">◈</span>
+      <span class="app-icon" aria-hidden="true"></span>
       <span class="brand-name">BUG HUNT TRACKER</span>
     </div>
 
     <nav class="app-nav" id="nav">
       <button class="nav-btn" data-view="dashboard">Dashboard</button>
-      <button class="nav-btn" data-view="day">Day</button>
+      <button class="nav-btn" data-view="study">Study</button>
       <button class="nav-btn" data-view="findings">Findings</button>
       <button class="nav-btn" data-view="programs">Programs</button>
       <button class="nav-btn" data-view="goals">Goals</button>
-      <button class="nav-btn" data-view="data">Data</button>
+      <button class="nav-btn" data-view="year">Year</button>
+      <button class="nav-btn" data-view="analytics">Analytics</button>
+      <button class="nav-btn" data-view="theme">Theme</button>
     </nav>
 
     <div class="app-status" id="timer-status"></div>
 
-    <button id="privacy-toggle" class="privacy-btn" type="button"
-            title="Hide bounty amounts" aria-pressed="false">◉</button>
+    <div id="privacy" class="privacy"></div>
+    <button id="settings-open" class="privacy-btn" type="button"
+            title="Settings, activities, backup and export" aria-label="Settings">⚙</button>
   </header>
 
   <main id="view" class="app-main">

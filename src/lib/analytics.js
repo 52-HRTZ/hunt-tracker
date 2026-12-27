@@ -13,17 +13,54 @@
 
 import {
   REPORTED_STATUSES, ACCEPTED_STATUSES, REJECTED_STATUSES, STATUS_BY_ID, SEVERITY_BY_ID,
+  STUDY_ACTIVITY, VULN_TYPES,
 } from './models.js';
 import {
-  MS, dateKey, monthKey, dayKeyRange, hoursOf,
+  MS, addDays, dateKey, dateKeyToTs, monthKey, dayKeyRange, hoursOf, formatMonthLong, formatDayLong, formatDayShort,
   startOfDay, endOfDay, startOfWeek, startOfMonth, startOfQuarter, startOfYear,
 } from './time.js';
+
+/**
+ * Time that can earn a bounty: everything except Study. $/hour divides by this,
+ * so an evening of learning does not make the hunting look worse.
+ */
+const huntMsOf = (s) => (s.activity === STUDY_ACTIVITY ? 0 : (s.durationMs || 0));
 
 const inRange = (ts, from, to) => ts != null && ts >= from && ts < to;
 
 /** Sum money in integer cents, then convert back — avoids float drift on totals. */
 export function sumMoney(values) {
   return values.reduce((acc, v) => acc + Math.round((Number(v) || 0) * 100), 0) / 100;
+}
+
+/**
+ * Restate every bounty in the default currency, so totals never add euros to
+ * dollars. Rates are the user's own. An amount without a rate becomes 0 and is
+ * flagged: leaving it out visibly beats counting it at the wrong value.
+ */
+export function convertFindings(findings, settings = {}) {
+  const base = settings.defaultCurrency ?? 'USD';
+  const rates = settings.exchangeRates?.[base] ?? {};
+  return findings.map((f) => {
+    const from = f.currency || base;
+    if (from === base || !(Number(f.bounty) > 0)) return f;
+    const rate = Number(rates[from]);
+    return rate > 0
+      ? { ...f, bounty: sumMoney([f.bounty * rate]), currency: base }
+      : { ...f, bounty: 0, currency: base, unconverted: { amount: f.bounty, currency: from } };
+  });
+}
+
+/** Amounts convertFindings() had to leave out, per currency, within a range. */
+export function unconvertedTotals(findings, from = 0, to = Number.MAX_SAFE_INTEGER, { paidOnly = true } = {}) {
+  const map = new Map();
+  for (const f of findings) {
+    if (!f.unconverted || (paidOnly && f.status !== 'paid')) continue;
+    if (!inRange(bountyDateOf(f), from, to)) continue;
+    const { currency, amount } = f.unconverted;
+    map.set(currency, sumMoney([map.get(currency) ?? 0, amount]));
+  }
+  return [...map].map(([currency, amount]) => ({ currency, amount }));
 }
 
 /**
@@ -51,12 +88,13 @@ export function paidAtOf(finding) {
 
 /**
  * The headline block: Focused Time, Sessions, Findings, Reports,
- * Paid Findings, Paid Bounty, $/Focused Hour, Hours/Finding.
+ * Paid Findings, Paid Bounty, $/Hunting Hour, Hours/Finding.
  */
 export function summarize({ sessions = [], findings = [], from = 0, to = Number.MAX_SAFE_INTEGER } = {}) {
   const inSessions = sessions.filter((s) => inRange(s.startTime, from, to));
   const focusedMs = inSessions.reduce((acc, s) => acc + (s.durationMs || 0), 0);
   const hours = hoursOf(focusedMs);
+  const huntHours = hoursOf(inSessions.reduce((acc, s) => acc + huntMsOf(s), 0));
 
   const created = findings.filter((f) => inRange(f.createdAt, from, to));
   const reported = findings.filter((f) => inRange(reportedAt(f), from, to));
@@ -74,6 +112,7 @@ export function summarize({ sessions = [], findings = [], from = 0, to = Number.
   );
   const accepted = resolved.filter((f) => ACCEPTED_STATUSES.includes(f.status));
 
+  const priced = paid.filter((f) => !f.unconverted);
   const activeDays = new Set(inSessions.map((s) => s.date)).size;
 
   return {
@@ -89,9 +128,9 @@ export function summarize({ sessions = [], findings = [], from = 0, to = Number.
     paidBounty,
     // Guarded divisions: with no hours or no findings these read as null and the
     // UI shows "—" rather than Infinity or NaN.
-    perHour: hours > 0 ? paidBounty / hours : null,
+    perHour: huntHours > 0 ? paidBounty / huntHours : null,
     hoursPerFinding: created.length > 0 ? hours / created.length : null,
-    avgBounty: paid.length ? paidBounty / paid.length : null,
+    avgBounty: priced.length ? paidBounty / priced.length : null,
     signalRate: resolved.length ? accepted.length / resolved.length : null,
     resolved: resolved.length,
     accepted: accepted.length,
@@ -132,7 +171,7 @@ export function byProgram(sessions, findings, programs) {
       map.set(id, {
         id,
         label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
-        value: 0, sessions: 0, findings: 0, paidFindings: 0, bounty: 0,
+        value: 0, huntMs: 0, sessions: 0, findings: 0, paidFindings: 0, bounty: 0,
       });
     }
     return map.get(id);
@@ -140,6 +179,7 @@ export function byProgram(sessions, findings, programs) {
   for (const s of sessions) {
     const r = row(s.programId ?? null);
     r.value += s.durationMs || 0;
+    r.huntMs += huntMsOf(s);
     r.sessions += 1;
   }
   for (const f of findings) {
@@ -151,9 +191,75 @@ export function byProgram(sessions, findings, programs) {
     }
   }
   for (const r of map.values()) {
-    r.perHour = r.value > 0 ? r.bounty / hoursOf(r.value) : null;
+    r.perHour = r.huntMs > 0 ? r.bounty / hoursOf(r.huntMs) : null;
   }
   return toSortedRows(map);
+}
+
+const BEST_MIN_MS = 5 * MS.HOUR;
+const DRY_MIN_MS = 40 * MS.HOUR;
+const IDLE_MIN_DAYS = 30;
+
+/**
+ * One row per program for the Programs page: totals, the last 12 weeks of
+ * hours, and signals on where time is or is not paying off.
+ *
+ * - best: the highest $/hour, once two programs have enough hours to compare
+ * - dryMs: hunting time since the last paid bounty, once it passes 40 hours
+ * - idleDays: days since an active program was last worked on, from 30 up
+ */
+export function programOverview(programs, sessions, findings, now = Date.now()) {
+  const totals = new Map(byProgram(sessions, findings, programs).map((r) => [r.id, r]));
+  const today = startOfDay(now);
+  const daysSince = (ts) => Math.max(0, Math.round((today - startOfDay(ts)) / MS.DAY));
+
+  const rows = programs.map((program) => {
+    const t = totals.get(program.id);
+    const own = sessions.filter((s) => s.programId === program.id);
+    const found = findings.filter((f) => f.programId === program.id);
+
+    const weeks = Array(12).fill(0);
+    for (const s of own) {
+      const ago = Math.floor(daysSince(s.startTime) / 7);
+      if (ago < weeks.length) weeks[weeks.length - 1 - ago] += s.durationMs || 0;
+    }
+
+    const times = [...own.map((s) => s.endTime), ...found.map((f) => f.createdAt)];
+    const lastActive = times.length ? times.reduce((a, b) => Math.max(a, b)) : null;
+    const daysAgo = lastActive == null ? null : daysSince(lastActive);
+    const lastPaid = found.filter((f) => f.status === 'paid')
+      .reduce((latest, f) => Math.max(latest, paidAtOf(f) ?? f.createdAt), 0);
+    const dryMs = own.filter((s) => s.startTime >= lastPaid).reduce((sum, s) => sum + huntMsOf(s), 0);
+
+    return {
+      program,
+      focusedMs: t?.value ?? 0,
+      huntMs: t?.huntMs ?? 0,
+      findings: t?.findings ?? 0,
+      paidFindings: t?.paidFindings ?? 0,
+      bounty: t?.bounty ?? 0,
+      perHour: t?.perHour ?? null,
+      weeks,
+      lastActive,
+      daysAgo,
+      signals: {
+        best: false,
+        dryMs: program.active && dryMs >= DRY_MIN_MS ? dryMs : 0,
+        idleDays: program.active && daysAgo >= IDLE_MIN_DAYS ? daysAgo : 0,
+      },
+    };
+  });
+
+  const comparable = rows.filter((r) => r.huntMs >= BEST_MIN_MS).sort((a, b) => b.perHour - a.perHour);
+  if (comparable.length > 1 && comparable[0].perHour > comparable[1].perHour) comparable[0].signals.best = true;
+  return rows;
+}
+
+/** Order overview rows; ties fall back to the most recently worked on. */
+export function sortPrograms(rows, by = 'recent') {
+  const recent = (r) => r.lastActive ?? r.program.createdAt;
+  const value = { bounty: (r) => r.bounty, perHour: (r) => r.perHour ?? -1 }[by] ?? recent;
+  return [...rows].sort((a, b) => (value(b) - value(a)) || (recent(b) - recent(a)));
 }
 
 /** Findings and bounty per vulnerability type. */
@@ -170,6 +276,62 @@ export function byType(findings) {
     }
   }
   return toSortedRows(map);
+}
+
+/** One-click bug types: the ones this hunter logs most, topped up with common ones. */
+export function quickTypes(findings, limit = 10) {
+  const known = new Map(VULN_TYPES.map((t) => [t.toLowerCase(), t]));
+  const counts = new Map();
+  for (const f of findings) {
+    const type = (f.type || '').trim();
+    if (!type) continue;
+    const key = type.toLowerCase();
+    const row = counts.get(key) ?? { label: known.get(key) ?? type, n: 0 };
+    row.n += 1;
+    counts.set(key, row);
+  }
+  const used = [...counts.values()].sort((a, b) => b.n - a.n).map((r) => r.label);
+  return [...new Set([...used, ...VULN_TYPES])].slice(0, limit);
+}
+
+/**
+ * One year of findings as quarters > months > weeks > days, by discovery date.
+ *
+ * Each level is { key, label, findings }, newest finding first. Weeks are
+ * clipped to their month, so a month's weeks always add up to the month.
+ */
+export function findingsCalendar(findings, year, weekStartsOn = 1) {
+  const byDay = new Map();
+  for (const f of [...findings].sort((a, b) => (b.createdAt - a.createdAt) || (b.ref - a.ref))) {
+    const key = dateKey(f.createdAt);
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(f);
+  }
+  const newestFirst = (parts) => [...parts].reverse().flatMap((p) => p.findings);
+
+  const monthOf = (index) => {
+    const key = `${year}-${String(index + 1).padStart(2, '0')}`;
+    const last = dateKey(new Date(year, index + 1, 0).getTime());
+    const weeks = [];
+    for (const day of dayKeyRange(`${key}-01`, last)) {
+      const weekday = new Date(dateKeyToTs(day)).getDay();
+      if (!weeks.length || weekday === weekStartsOn) weeks.push({ days: [] });
+      weeks.at(-1).days.push({ key: day, label: formatDayLong(day), findings: byDay.get(day) ?? [] });
+    }
+    for (const week of weeks) {
+      const from = week.days[0].key;
+      const to = week.days.at(-1).key;
+      week.key = `week-${from}`;
+      week.label = from === to ? formatDayShort(from) : `${formatDayShort(from)} – ${Number(to.slice(8))}`;
+      week.findings = newestFirst(week.days);
+    }
+    return { key, label: formatMonthLong(key), weeks, findings: newestFirst(weeks) };
+  };
+
+  return [0, 1, 2, 3].map((q) => {
+    const months = [0, 1, 2].map((m) => monthOf(q * 3 + m));
+    return { key: `${year}-Q${q + 1}`, label: `Q${q + 1} ${year}`, months, findings: newestFirst(months) };
+  });
 }
 
 export function bySeverity(findings) {
@@ -223,16 +385,33 @@ export function dailySeries(sessions, findings, fromKey, toKey) {
   return days.map((k) => base.get(k));
 }
 
+/** Day keys spanning the selected period, clamped to days that have data. */
+export function seriesBounds(period, range, sessions, findings) {
+  const today = dateKey();
+  if (period === 'all') {
+    const keys = [
+      ...sessions.map((s) => s.date),
+      ...findings.map((f) => dateKey(f.createdAt)),
+    ].sort();
+    const first = keys[0] ?? today;
+    // Cap an all-time daily chart so a multi-year history stays readable.
+    const fromTs = Math.max(dateKeyToTs(first), Date.now() - 180 * MS.DAY);
+    return { fromKey: dateKey(fromTs), toKey: today };
+  }
+  return { fromKey: dateKey(range.from), toKey: today };
+}
+
 /** Same shape as dailySeries but bucketed by calendar month. */
 export function monthlySeries(sessions, findings) {
   const map = new Map();
   const row = (key) => {
-    if (!map.has(key)) map.set(key, { key, focusedMs: 0, sessions: 0, findings: 0, reports: 0, bounty: 0 });
+    if (!map.has(key)) map.set(key, { key, focusedMs: 0, huntMs: 0, sessions: 0, findings: 0, reports: 0, bounty: 0 });
     return map.get(key);
   };
   for (const s of sessions) {
     const r = row(monthKey(s.startTime));
     r.focusedMs += s.durationMs || 0;
+    r.huntMs += huntMsOf(s);
     r.sessions += 1;
   }
   for (const f of findings) {
@@ -266,7 +445,8 @@ export function lifecycle(findings) {
     const rep = reportedAt(f);
     const tri = triagedAt(f);
     const paid = paidAtOf(f);
-    if (rep != null) toReport.push(rep - f.createdAt);
+    // A finding written down as already reported says nothing about how long that took.
+    if (rep != null && rep > f.createdAt) toReport.push(rep - f.createdAt);
     if (rep != null && tri != null && tri >= rep) toTriage.push(tri - rep);
     if (tri != null && paid != null && paid >= tri) toPay.push(paid - tri);
     if (paid != null) discoveryToPay.push(paid - f.createdAt);
@@ -362,22 +542,138 @@ export function currentStreak(sessions, today = dateKey()) {
   return streak;
 }
 
+/** The longest run of consecutive active days anywhere in these sessions. */
+export function longestStreak(sessions) {
+  const days = [...new Set(sessions.map((s) => s.date))].sort();
+  let best = 0;
+  let run = 0;
+  days.forEach((day, i) => {
+    run = i > 0 && addDays(days[i - 1], 1) === day ? run + 1 : 1;
+    best = Math.max(best, run);
+  });
+  return best;
+}
+
+/* ---------------------------------------------------------------- study -- */
+
+export function studySessions(sessions) {
+  return sessions.filter((s) => s.activity === STUDY_ACTIVITY);
+}
+
+/** Study time per topic, largest first. */
+export function byTopic(sessions) {
+  const map = new Map();
+  for (const s of sessions) {
+    const label = (s.topic ?? '').trim() || 'No topic';
+    const key = label.toLowerCase();
+    if (!map.has(key)) map.set(key, { id: key, label, value: 0, sessions: 0 });
+    const r = map.get(key);
+    r.value += s.durationMs || 0;
+    r.sessions += 1;
+  }
+  return toSortedRows(map);
+}
+
+/** Topics used before, most recent first, for the topic picker. */
+export function knownTopics(sessions) {
+  const seen = new Map();
+  for (const s of [...sessions].sort((a, b) => b.startTime - a.startTime)) {
+    const topic = (s.topic ?? '').trim();
+    if (topic && !seen.has(topic.toLowerCase())) seen.set(topic.toLowerCase(), topic);
+  }
+  return [...seen.values()];
+}
+
+/**
+ * What was worked on most recently, each combination once, as input for
+ * startSession. Leaves out programs and activities that are no longer in use.
+ */
+export function recentStarts(sessions, { programs, activities, limit = 3 }) {
+  const programIds = new Set(programs.filter((p) => p.active).map((p) => p.id));
+  const activityIds = new Set([STUDY_ACTIVITY, ...activities.filter((a) => !a.archived).map((a) => a.id)]);
+  const seen = new Map();
+  for (const s of [...sessions].sort((a, b) => b.startTime - a.startTime)) {
+    if (seen.size >= limit) break;
+    if (!activityIds.has(s.activity) || (s.programId && !programIds.has(s.programId))) continue;
+    const study = s.activity === STUDY_ACTIVITY;
+    const start = {
+      activity: s.activity,
+      programId: study ? null : (s.programId ?? null),
+      topic: study ? (s.topic ?? '').trim() : '',
+    };
+    const key = JSON.stringify([start.activity, start.programId, start.topic.toLowerCase()]);
+    if (!seen.has(key)) seen.set(key, start);
+  }
+  return [...seen.values()];
+}
+
+/** The study facts for one year. Anything without data is null. */
+export function studyReview(year, sessions) {
+  const { from, to } = monthRange(String(year));
+  const inYear = studySessions(sessions).filter((s) => inRange(s.startTime, from, to));
+  const months = monthlySeries(inYear, []);
+  const days = new Map();
+  for (const s of inYear) days.set(s.date, (days.get(s.date) ?? 0) + (s.durationMs || 0));
+  return {
+    sessions: inYear,
+    months,
+    topics: byTopic(inYear),
+    bestMonth: topRow(months, 'focusedMs'),
+    bestDay: topRow([...days].map(([key, ms]) => ({ key, ms })), 'ms'),
+    bestWeekday: bestWeekday(inYear),
+    longestStreak: longestStreak(inYear),
+    longestSession: topRow(inYear, 'durationMs'),
+  };
+}
+
+/* ----------------------------------------------------------------- year -- */
+
+/** The row with the highest value above zero, or null. */
+const topRow = (rows, key) => rows.reduce((b, r) => (r[key] > (b?.[key] ?? 0) ? r : b), null);
+
+function bestWeekday(sessions) {
+  const weekdays = Array.from({ length: 7 }, (_, day) => ({ day, ms: 0 }));
+  for (const s of sessions) weekdays[new Date(s.startTime).getDay()].ms += s.durationMs || 0;
+  return topRow(weekdays, 'ms');
+}
+
+/** The "year in review" facts. Anything without data is null. */
+export function yearReview(year, sessions, findings, programs) {
+  const { from, to } = monthRange(String(year));
+  const inYear = sessions.filter((s) => inRange(s.startTime, from, to));
+  const paid = findings.filter((f) => f.status === 'paid' && f.bounty > 0 && inRange(paidAtOf(f), from, to));
+  const months = monthlySeries(inYear, findings).filter((m) => m.key.startsWith(`${year}-`));
+
+  return {
+    months,
+    bestMonthByTime: topRow(months, 'focusedMs'),
+    bestMonthByBounty: topRow(months, 'bounty'),
+    bestWeekday: bestWeekday(inYear),
+    longestStreak: longestStreak(inYear),
+    topProgram: topRow(byProgram([], paid, programs), 'bounty'),
+    topType: topRow(byType(paid), 'bounty'),
+    biggestBounty: topRow(paid, 'bounty'),
+  };
+}
+
 export const HOUR_MS = MS.HOUR;
 
 /* --------------------------------------------------------------- goals -- */
 
-/** First and last ms of a 'YYYY-MM' month. `to` is exclusive. */
-export function monthRange(monthKeyStr) {
-  const [y, m] = String(monthKeyStr).split('-').map(Number);
-  if (!y || !m) return { from: 0, to: 0 };
-  return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() };
+/** First and last ms of a 'YYYY-MM' month, 'YYYY-Q4' quarter or 'YYYY' year. `to` is exclusive. */
+export function monthRange(key) {
+  const [, year, quarter, month] = /^(\d{4})(?:-(?:Q([1-4])|(\d{2})))?$/.exec(String(key)) ?? [];
+  if (!year) return { from: 0, to: 0 };
+  const y = Number(year);
+  const first = quarter ? (quarter - 1) * 3 : (month ? month - 1 : 0);
+  const length = quarter ? 3 : (month ? 1 : 12);
+  return { from: new Date(y, first, 1).getTime(), to: new Date(y, first + length, 1).getTime() };
 }
 
-/** Number of days in a 'YYYY-MM' month. */
-export function daysInMonth(monthKeyStr) {
-  const [y, m] = String(monthKeyStr).split('-').map(Number);
-  if (!y || !m) return 0;
-  return new Date(y, m, 0).getDate();
+/** Number of days in a month, quarter or year. */
+export function daysInMonth(key) {
+  const { from, to } = monthRange(key);
+  return Math.round((to - from) / MS.DAY); // rounded: clocks change inside a period
 }
 
 /**
@@ -425,33 +721,38 @@ export function daysLeftFor(goal, now = Date.now()) {
 }
 
 /**
- * Progress for one monthly goal. PURE — arrays in, numbers out.
+ * Progress for one goal. PURE — arrays in, numbers out.
  *
- * Time goals measure logged session hours; financial goals measure bounty that
- * was actually PAID inside the month. A goal scoped to a program only counts
- * that program's data.
+ * Time goals measure hunting hours and study goals Study hours, never each
+ * other's. Bounty goals measure every bounty recorded; the rest count bugs
+ * found, reports sent and days with hunting time. A goal scoped to a program
+ * only counts that program's data.
  *
  * Returns: done, target, remaining, ratio, pct, complete, daysLeft,
  *          pace (per-day needed to finish), from/to window.
  */
 export function goalProgress(goal, sessions = [], findings = [], now = Date.now()) {
   const { from, to } = monthRange(goal.month);
-  const scoped = goal.programId ?? null;
+  const inScope = (row) => !goal.programId || row.programId === goal.programId;
+  const isStudy = goal.type === 'study';
+  const worked = () => sessions.filter((s) => inScope(s)
+    && (s.activity === STUDY_ACTIVITY) === isStudy && inRange(s.startTime, from, to));
 
   let done = 0;
   if (goal.type === 'money') {
     // Whatever bounty is recorded on the finding counts, whether or not the
     // status has been moved to "paid" yet — the number the user typed is the
     // number the goal tracks.
-    const earned = findings.filter((f) => (Number(f.bounty) || 0) > 0
-      && (!scoped || f.programId === scoped)
-      && inRange(bountyDateOf(f), from, to));
-    done = sumMoney(earned.map((f) => f.bounty));
+    done = sumMoney(findings.filter((f) => (Number(f.bounty) || 0) > 0
+      && inScope(f) && inRange(bountyDateOf(f), from, to)).map((f) => f.bounty));
+  } else if (goal.type === 'findings') {
+    done = findings.filter((f) => inScope(f) && inRange(f.createdAt, from, to)).length;
+  } else if (goal.type === 'reports') {
+    done = findings.filter((f) => inScope(f) && inRange(reportedAt(f), from, to)).length;
+  } else if (goal.type === 'days') {
+    done = new Set(worked().map((s) => s.date)).size;
   } else {
-    const ms = sessions
-      .filter((s) => (!scoped || s.programId === scoped) && inRange(s.startTime, from, to))
-      .reduce((acc, s) => acc + (s.durationMs || 0), 0);
-    done = hoursOf(ms);
+    done = hoursOf(worked().reduce((acc, s) => acc + (s.durationMs || 0), 0));
   }
 
   const target = Number(goal.target) || 0;
@@ -473,87 +774,4 @@ export function goalProgress(goal, sessions = [], findings = [], now = Date.now(
     from,
     to,
   };
-}
-
-/**
- * Bounty recorded per program inside a month, joined with that program's
- * bounty goal. Drives the "bounty vs goal" chart. An unscoped goal appears as
- * a single "All hunting" row so the overall target is visible too.
- */
-export function monthBountyByProgram(monthKeyStr, findings = [], programs = [], goals = []) {
-  const { from, to } = monthRange(monthKeyStr);
-  const names = new Map(programs.map((p) => [p.id, p.name]));
-  const rows = new Map();
-
-  const row = (id) => {
-    if (!rows.has(id)) {
-      rows.set(id, {
-        id,
-        label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
-        amount: 0,
-        goal: 0,
-      });
-    }
-    return rows.get(id);
-  };
-
-  const monthFindings = findings.filter((f) => (Number(f.bounty) || 0) > 0
-    && inRange(bountyDateOf(f), from, to));
-
-  for (const f of monthFindings) {
-    const r = row(f.programId ?? null);
-    r.amount = sumMoney([r.amount, f.bounty]);
-  }
-
-  let overall = null;
-  for (const g of goals) {
-    if (g.month !== monthKeyStr || g.type !== 'money') continue;
-    if (g.programId) {
-      row(g.programId).goal = sumMoney([row(g.programId).goal, g.target]);
-    } else {
-      overall = overall ?? { id: '__all__', label: 'All hunting', amount: 0, goal: 0 };
-      overall.goal = sumMoney([overall.goal, g.target]);
-    }
-  }
-
-  const out = [...rows.values()].sort((a, b) => (b.goal || b.amount) - (a.goal || a.amount));
-  if (overall) {
-    overall.amount = sumMoney(monthFindings.map((f) => f.bounty));
-    out.unshift(overall);
-  }
-  return out;
-}
-
-/**
- * Hours logged per program inside a month, joined with that program's time
- * goal when one exists. Drives the "time vs goal" chart.
- */
-export function monthTimeByProgram(monthKeyStr, sessions = [], programs = [], goals = []) {
-  const { from, to } = monthRange(monthKeyStr);
-  const names = new Map(programs.map((p) => [p.id, p.name]));
-  const rows = new Map();
-
-  const row = (id) => {
-    if (!rows.has(id)) {
-      rows.set(id, {
-        id,
-        label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
-        hours: 0,
-        goal: 0,
-      });
-    }
-    return rows.get(id);
-  };
-
-  for (const s of sessions) {
-    if (!inRange(s.startTime, from, to)) continue;
-    row(s.programId ?? null).hours += hoursOf(s.durationMs || 0);
-  }
-
-  for (const g of goals) {
-    if (g.month !== monthKeyStr || g.type !== 'time' || !g.programId) continue;
-    row(g.programId).goal += Number(g.target) || 0;
-  }
-
-  return [...rows.values()].sort((a, b) => (b.goal || b.hours) - (a.goal || a.hours));
 }

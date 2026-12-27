@@ -103,6 +103,7 @@ export function readFields(fields) {
  * after a successful save, and `flush()` to force a pending write out.
  */
 export function bindDraftForm({ formId, fields, debounceMs = DRAFT_DEBOUNCE_MS, onRestore = null }) {
+  let dirty = false;
   const write = debounce(() => {
     const values = readFields(fields);
     // An emptied form should not leave a stale draft behind.
@@ -112,9 +113,10 @@ export function bindDraftForm({ formId, fields, debounceMs = DRAFT_DEBOUNCE_MS, 
 
   for (const node of Object.values(fields)) {
     if (!node) continue;
-    node.addEventListener('input', write);
+    const touched = () => { dirty = true; write(); };
+    node.addEventListener('input', touched);
     // <select> and <input type="date"> fire change, not input, in some flows.
-    node.addEventListener('change', write);
+    node.addEventListener('change', touched);
   }
 
   return {
@@ -123,6 +125,7 @@ export function bindDraftForm({ formId, fields, debounceMs = DRAFT_DEBOUNCE_MS, 
         const values = await getDraft(formId);
         if (!values) return false;
         for (const [name, value] of Object.entries(values)) writeField(fields[name], value);
+        dirty = true;
         onRestore?.(values);
         return true;
       } catch (err) {
@@ -130,8 +133,14 @@ export function bindDraftForm({ formId, fields, debounceMs = DRAFT_DEBOUNCE_MS, 
         return false;
       }
     },
+    /** Store the form as it stands now, but only if there is a draft to keep. */
+    async persist() {
+      write.cancel();
+      if (dirty) await saveDraft(formId, readFields(fields));
+    },
     async clear() {
       write.cancel();
+      dirty = false;
       try {
         await clearDraft(formId);
       } catch (err) {

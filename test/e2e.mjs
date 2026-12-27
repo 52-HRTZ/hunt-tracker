@@ -57,6 +57,8 @@ async function launch() {
   });
   let [sw] = ctx.serviceWorkers();
   if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 20000 });
+  // The app starts hidden after every Chrome start; these checks read real values.
+  await sw.evaluate(() => chrome.storage.session.set({ privacyChosen: true }));
   const id = new URL(sw.url()).host;
   return { ctx, id };
 }
@@ -107,18 +109,18 @@ let page = await openPopup(session.ctx, session.id);
 
 await check('creating a program from the popup', async () => {
   await page.click('#new-program');
-  await page.fill('#np-name', 'Walmart');
-  await page.fill('#np-url', 'hackerone.com/walmart');
+  await page.fill('#np-name', 'Northwind');
+  await page.fill('#np-url', 'hackerone.com/northwind');
   await page.click('#program-form button[type=submit]');
   await page.waitForFunction(() =>
-    [...document.querySelectorAll('#program option')].some((o) => o.textContent === 'Walmart'));
+    [...document.querySelectorAll('#program option')].some((o) => o.textContent === 'Northwind'));
   assert.equal(await page.inputValue('#program'), await page.evaluate(() =>
-    [...document.querySelectorAll('#program option')].find((o) => o.textContent === 'Walmart').value));
+    [...document.querySelectorAll('#program option')].find((o) => o.textContent === 'Northwind').value));
 });
 
 await check('a second program can be added', async () => {
   await page.click('#new-program');
-  await page.fill('#np-name', 'Shopify');
+  await page.fill('#np-name', 'Contoso');
   await page.click('#program-form button[type=submit]');
   await page.waitForFunction(() => document.querySelectorAll('#program option').length >= 2);
 });
@@ -126,7 +128,7 @@ await check('a second program can be added', async () => {
 await check('duplicate program names are rejected', async () => {
   await clearToast(page);
   await page.click('#new-program');
-  await page.fill('#np-name', 'walmart'); // different case, same program
+  await page.fill('#np-name', 'northwind'); // different case, same program
   await page.click('#program-form button[type=submit]');
   await expectToast(page, /already exists/i);
   await page.click('#np-cancel');
@@ -135,12 +137,12 @@ await check('duplicate program names are rejected', async () => {
 /* 2. Timer ----------------------------------------------------------------- */
 
 await check('START creates a running session', async () => {
-  await page.selectOption('#program', { label: 'Walmart' });
-  await page.selectOption('#activity', 'hunt');
+  await page.selectOption('#program', { label: 'Northwind' });
+  await page.click('#activity-field .segment:text-is("Hunt")');
   await page.click('#start');
   await page.waitForSelector('#view-running:not([hidden])');
   const ctxText = await page.textContent('#running-context');
-  assert.match(ctxText, /Walmart/);
+  assert.match(ctxText, /Northwind/);
   assert.match(ctxText, /Hunt/);
 });
 
@@ -189,8 +191,8 @@ await check('STOP saves the session and shows the confirmation, not a form', asy
   const banner = await page.textContent('#saved-banner');
   assert.match(banner, /Session saved/);
   assert.match(banner, /Hunt/);
-  assert.match(banner, /Walmart/);
-  assert.equal(await page.textContent('#start'), 'START AGAIN');
+  assert.match(banner, /Northwind/);
+  assert.match(await page.getAttribute('.recent-start', 'title'), /Northwind · Hunt/);
   // No modal, no form: the idle view is immediately ready for the next START.
   assert.equal(await page.isVisible('#finding-sheet'), false);
 });
@@ -198,7 +200,7 @@ await check('STOP saves the session and shows the confirmation, not a form', asy
 await check('the last-used program and activity stay selected', async () => {
   const selected = await page.evaluate(() =>
     document.querySelector('#program').selectedOptions[0].textContent);
-  assert.equal(selected, 'Walmart');
+  assert.equal(selected, 'Northwind');
   assert.equal(await page.inputValue('#activity'), 'hunt');
 });
 
@@ -209,8 +211,8 @@ await check('the badge clears when no session is running', async () => {
 });
 
 await check('several sessions on the same day aggregate', async () => {
-  for (const activity of ['recon', 'testing']) {
-    await page.selectOption('#activity', activity);
+  for (const activity of ['Recon', 'Testing']) {
+    await page.click(`#activity-field .segment:text-is("${activity}")`);
     await page.click('#start');
     await page.waitForSelector('#view-running:not([hidden])');
     await page.waitForTimeout(1100);
@@ -240,7 +242,7 @@ await check('a finding is created from the popup with no bounty required', async
   await page.click('#add-finding');
   await page.fill('#fs-title', 'Broken Access Control in Nutrition Hub');
   await page.fill('#fs-type', 'IDOR / BOLA');
-  await page.selectOption('#fs-severity', 'high');
+  await page.click('#fs-severity-host .segment:text-is("High")');
   await page.click('#finding-form button[type=submit]');
   await expectToast(page, /Finding #1 saved/);
   await page.waitForFunction(() => document.getElementById('t-findings').textContent === '1');
@@ -252,7 +254,7 @@ await check('a finding is created from the popup with no bounty required', async
 await check('a multi-day backup imports cleanly', async () => {
   const app = await session.ctx.newPage();
   await app.goto(appUrl(session.id, '#data'));
-  await app.waitForSelector('.view-head');
+  await app.waitForSelector('.settings-block');
 
   const counts = await app.evaluate(async () => {
     const { restoreBackup } = await import('./../lib/backup.js');
@@ -264,9 +266,9 @@ await check('a multi-day backup imports cleanly', async () => {
     const at = (daysAgo, h, m) => base.getTime() - daysAgo * day + h * 3600000 + m * 60000;
 
     const programs = [
-      { id: 'p_walmart', name: 'Walmart', url: '', platform: 'HackerOne', active: true, notes: '', createdAt: at(30, 9, 0), updatedAt: at(30, 9, 0) },
-      { id: 'p_shopify', name: 'Shopify', url: '', platform: 'HackerOne', active: true, notes: '', createdAt: at(28, 9, 0), updatedAt: at(28, 9, 0) },
-      { id: 'p_mozilla', name: 'Mozilla', url: '', platform: 'Private', active: true, notes: '', createdAt: at(20, 9, 0), updatedAt: at(20, 9, 0) },
+      { id: 'p_northwind', name: 'Northwind', url: '', platform: 'HackerOne', active: true, notes: '', createdAt: at(30, 9, 0), updatedAt: at(30, 9, 0) },
+      { id: 'p_contoso', name: 'Contoso', url: '', platform: 'HackerOne', active: true, notes: '', createdAt: at(28, 9, 0), updatedAt: at(28, 9, 0) },
+      { id: 'p_fabrikam', name: 'Fabrikam', url: '', platform: 'Private', active: true, notes: '', createdAt: at(20, 9, 0), updatedAt: at(20, 9, 0) },
     ];
 
     const sessions = [];
@@ -289,12 +291,12 @@ await check('a multi-day backup imports cleanly', async () => {
     const findings = [];
     const history = [];
     const spec = [
-      { ref: 1, title: 'IDOR in order history', type: 'IDOR / BOLA', prog: 'p_walmart', sev: 'high', found: 22, reported: 20, triaged: 17, paid: 14, bounty: 1500 },
-      { ref: 2, title: 'Stored XSS in profile bio', type: 'XSS (Stored)', prog: 'p_shopify', sev: 'medium', found: 18, reported: 17, triaged: 15, paid: 11, bounty: 750 },
-      { ref: 3, title: 'SSRF via webhook URL', type: 'SSRF', prog: 'p_mozilla', sev: 'critical', found: 15, reported: 14, triaged: 12, paid: null, bounty: 0, status: 'triaged' },
-      { ref: 4, title: 'Open redirect in login flow', type: 'Open Redirect', prog: 'p_walmart', sev: 'low', found: 12, reported: 11, triaged: null, paid: null, bounty: 0, status: 'duplicate' },
-      { ref: 5, title: 'Rate limit bypass on OTP', type: 'Rate Limiting', prog: 'p_shopify', sev: 'medium', found: 8, reported: 7, triaged: null, paid: null, bounty: 0, status: 'reported' },
-      { ref: 6, title: 'Business logic flaw in cart', type: 'Business Logic', prog: 'p_walmart', sev: 'high', found: 4, reported: null, triaged: null, paid: null, bounty: 0, status: 'confirmed' },
+      { ref: 1, title: 'IDOR in order history', type: 'IDOR / BOLA', prog: 'p_northwind', sev: 'high', found: 22, reported: 20, triaged: 17, paid: 14, bounty: 1500 },
+      { ref: 2, title: 'Stored XSS in profile bio', type: 'XSS (Stored)', prog: 'p_contoso', sev: 'medium', found: 18, reported: 17, triaged: 15, paid: 11, bounty: 750 },
+      { ref: 3, title: 'SSRF via webhook URL', type: 'SSRF', prog: 'p_fabrikam', sev: 'critical', found: 15, reported: 14, triaged: 12, paid: null, bounty: 0, status: 'triaged' },
+      { ref: 4, title: 'Open redirect in login flow', type: 'Open Redirect', prog: 'p_northwind', sev: 'low', found: 12, reported: 11, triaged: null, paid: null, bounty: 0, status: 'duplicate' },
+      { ref: 5, title: 'Rate limit bypass on OTP', type: 'Rate Limiting', prog: 'p_contoso', sev: 'medium', found: 8, reported: 7, triaged: null, paid: null, bounty: 0, status: 'reported' },
+      { ref: 6, title: 'Business logic flaw in cart', type: 'Business Logic', prog: 'p_northwind', sev: 'high', found: 4, reported: null, triaged: null, paid: null, bounty: 0, status: 'confirmed' },
     ];
     for (const s of spec) {
       const createdAt = at(s.found, 14, 0);
@@ -334,7 +336,7 @@ await check('the popup recovers after an import replaced its selected program', 
   await page.reload();
   await page.waitForSelector('#view-idle:not([hidden])');
   const options = await page.$$eval('#program option', (ns) => ns.map((n) => n.textContent));
-  assert.ok(options.includes('Walmart'), `expected the imported programs, saw ${options.join(', ')}`);
+  assert.ok(options.includes('Northwind'), `expected the imported programs, saw ${options.join(', ')}`);
 });
 
 await check('finding numbers continue from the imported counter', async () => {
@@ -343,8 +345,9 @@ await check('finding numbers continue from the imported counter', async () => {
   await page.click('#add-finding');
   await page.fill('#fs-title', 'Broken Access Control in Nutrition Hub');
   await page.fill('#fs-type', 'IDOR / BOLA');
-  await page.selectOption('#fs-program', { label: 'Walmart' });
-  await page.selectOption('#fs-severity', 'high');
+  await page.click('#fs-more');
+  await page.selectOption('#fs-program', { label: 'Northwind' });
+  await page.click('#fs-severity-host .segment:text-is("High")');
   await page.click('#finding-form button[type=submit]');
   await expectToast(page, /Finding #107 saved/);
 });
@@ -359,14 +362,14 @@ function watchApp(p) {
 }
 watchApp(app);
 
-await check('the dashboard renders every KPI', async () => {
-  await app.goto(appUrl(session.id, '#dashboard'));
+await check('analytics renders every KPI', async () => {
+  await app.goto(appUrl(session.id, '#analytics'));
   await app.waitForSelector('.stat-grid .stat');
   await app.click('.period-btn:text("All Time")');
   await app.waitForTimeout(150);
   const labels = await app.$$eval('.stat-label', (ns) => ns.map((n) => n.textContent));
   for (const expected of ['Focused Time', 'Sessions', 'Findings', 'Reports',
-    'Paid Findings', 'Paid Bounty', '$ / Focused Hour', 'Hours / Finding']) {
+    'Paid Findings', 'Paid Bounty', '$ / Hunting Hour', 'Hours / Finding']) {
     assert.ok(labels.includes(expected), `missing KPI: ${expected}`);
   }
 });
@@ -379,7 +382,7 @@ await check('the KPI values are computed, not blank', async () => {
   assert.equal(values['Paid Bounty'], '$2,250');   // 1500 + 750, paid only
   assert.equal(values['Paid Findings'], '2');
   assert.equal(values.Findings, '7');              // 6 seeded + 1 created in the popup
-  assert.match(values['$ / Focused Hour'], /^\$\d/);
+  assert.match(values['$ / Hunting Hour'], /^\$\d/);
   assert.match(values['Hours / Finding'], /^\d/);
 });
 
@@ -420,29 +423,29 @@ await check('the monthly rollup lists months', async () => {
   assert.ok(rows >= 1, 'expected at least one month');
 });
 
-/* 6. Day view -------------------------------------------------------------- */
+/* 6. A day's sessions -------------------------------------------------------------- */
 
-await check('the day view lists the raw sessions', async () => {
+await check('an old #day link opens the session list on the dashboard', async () => {
   await app.goto(appUrl(session.id, '#day'));
-  await app.waitForSelector('.session-list, .empty');
+  await app.waitForSelector('.session-cards, .empty');
   const days = await app.$$eval('.day-picker option', (ns) => ns.map((n) => n.value));
   assert.ok(days.length > 5, 'expected several active days');
   // Pick a seeded day (not today) which is guaranteed to have sessions.
   await app.selectOption('.day-picker', days[1]);
   await app.waitForTimeout(150);
-  const rows = await app.$$eval('.session-row', (ns) => ns.length);
+  const rows = await app.$$eval('.session-card', (ns) => ns.length);
   assert.ok(rows > 0, 'expected sessions listed for a seeded day');
-  const text = await app.textContent('.session-list');
+  const text = await app.textContent('.session-cards');
   assert.match(text, /\d\d:\d\d → \d\d:\d\d/);
 });
 
 await check('day totals equal the sum of that day\'s sessions', async () => {
-  const total = await app.$eval('.stat-grid .stat:first-child .stat-value', (n) => n.textContent);
+  const total = await app.$eval('.day-total', (n) => n.textContent);
   const parse = (s) => {
     const h = /(\d+)h/.exec(s); const m = /(\d+)m/.exec(s);
     return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0);
   };
-  const rows = await app.$$eval('.session-row .session-dur', (ns) => ns.map((n) => n.textContent));
+  const rows = await app.$$eval('.session-card .session-dur', (ns) => ns.map((n) => n.textContent));
   const sum = rows.reduce((acc, r) => acc + parse(r), 0);
   assert.equal(parse(total), sum);
 });
@@ -451,20 +454,21 @@ await check('day totals equal the sum of that day\'s sessions', async () => {
 
 await check('a finding status change is persisted and recorded in history', async () => {
   await app.goto(appUrl(session.id, '#findings'));
-  await app.waitForSelector('.table tbody tr');
+  await app.waitForSelector('.finding-row');
+  await app.fill('.filter-search', '#'); // every finding has a number
   // Address the finding by title: row order depends on creation time.
-  await app.click('.link-btn:text("Broken Access Control in Nutrition Hub")');
+  await app.click('.finding-title:text("Broken Access Control in Nutrition Hub")');
   await app.waitForSelector('.editor-wrap');
-  await app.click('.quick-status button:text("→ Confirmed")');
-  await expectToast(app, /Confirmed/);
+  await app.click('.status-row .segment:text-is("Needs more info")');
+  await expectToast(app, /Needs more info/);
   await app.waitForTimeout(300);
   const timeline = await app.textContent('.panel:has(h3:text("History"))');
   assert.match(timeline, /Status/);
-  assert.match(timeline, /Confirmed/);
+  assert.match(timeline, /Needs more info/);
 });
 
 await check('a bounty and Paid status update the money metrics', async () => {
-  await app.click('.quick-status button:text("→ Paid")');
+  await app.click('.status-row .segment:text-is("Paid")');
   await app.waitForTimeout(400);
   await app.fill('.editor-form .num-input', '500');
   await app.click('button:text("Save changes")');
@@ -489,11 +493,12 @@ await check('the dashboard picks up the new bounty', async () => {
 
 await check('finding filters narrow the list', async () => {
   await app.goto(appUrl(session.id, '#findings'));
-  await app.waitForSelector('.table tbody tr');
-  const before = await app.$$eval('.table tbody tr', (ns) => ns.length);
+  await app.waitForSelector('.finding-row');
+  await app.fill('.filter-search', '#');
+  const before = await app.$$eval('.finding-row', (ns) => ns.length);
   await app.selectOption('.filter-select >> nth=0', 'paid');
   await app.waitForTimeout(150);
-  const after = await app.$$eval('.table tbody tr', (ns) => ns.length);
+  const after = await app.$$eval('.finding-row', (ns) => ns.length);
   assert.ok(after < before && after >= 2, `expected fewer rows, got ${after} of ${before}`);
 });
 
@@ -501,16 +506,17 @@ await check('finding filters narrow the list', async () => {
 
 await check('programs list their own time, findings and bounty', async () => {
   await app.goto(appUrl(session.id, '#programs'));
-  await app.waitForSelector('.table tbody tr');
-  const text = await app.textContent('.table');
-  assert.match(text, /Walmart/);
-  assert.match(text, /Shopify/);
-  assert.match(text, /Mozilla/);
+  await app.waitForSelector('.program-card');
+  const text = await app.textContent('.programs-pane');
+  assert.match(text, /Northwind/);
+  assert.match(text, /Contoso/);
+  assert.match(text, /Fabrikam/);
   assert.match(text, /\d+h \d+m/);
 });
 
 await check('a program in use cannot be silently deleted', async () => {
-  await app.click('.table tbody tr:first-child .link-btn');
+  await app.click('.program-card:has-text("Fabrikam") .program-name');
+  await app.click('button:text-is("Edit")');
   await app.waitForSelector('.editor-form');
   const dialogs = [];
   // Accept the "really delete?" prompt; the refusal is the SECOND dialog.
@@ -523,14 +529,14 @@ await check('a program in use cannot be silently deleted', async () => {
   assert.ok(dialogs.some((m) => /In use by/.test(m)), `expected a refusal, saw: ${dialogs.join(' | ')}`);
   // Refusing must leave the program intact.
   await app.waitForTimeout(200);
-  assert.match(await app.textContent('.table'), /Mozilla/);
+  assert.match(await app.textContent('.program-title'), /Fabrikam/);
 });
 
 /* 9. Export / import ------------------------------------------------------- */
 
 await check('the JSON export round-trips losslessly', async () => {
   await app.goto(appUrl(session.id, '#data'));
-  await app.waitForSelector('.view-head');
+  await app.waitForSelector('.settings-block');
   const ok = await app.evaluate(async () => {
     const { buildBackup, restoreBackup } = await import('./../lib/backup.js');
     const before = await buildBackup();
@@ -573,9 +579,11 @@ await check('CSV export escapes commas and quotes', async () => {
   assert.match(csv.split('\r\n')[0], /^ref,id,title/);
 });
 
-await check('the data page reports what is stored', async () => {
-  const text = await app.textContent('.panel:has(h3:text("Export & Backup"))');
-  assert.match(text, /\d+ programs · \d+ sessions · \d+ findings/);
+await check('CSV export says how many rows a choice holds', async () => {
+  const line = '.csv-line';
+  assert.match(await app.textContent(line), /Download \d+ rows/);
+  await app.click('.segment:text("Programs")');
+  assert.equal(await app.isDisabled(`${line} select`), true, 'programs have no date to filter by');
 });
 
 /* 10. Persistence across a restart ----------------------------------------- */

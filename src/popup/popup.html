@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <title>Bug Hunt Tracker</title>
+  <script src="../app/theme-boot.js"></script>
   <link rel="stylesheet" href="../styles/base.css">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body class="popup">
   <header class="pop-head">
     <div class="brand">
-      <span class="brand-mark">◈</span>
+      <span class="app-icon" aria-hidden="true"></span>
       <span>BUG HUNT TRACKER</span>
     </div>
     <div class="head-actions">
-      <button id="privacy-toggle" class="privacy-btn" type="button"
-              title="Hide bounty amounts" aria-pressed="false">◉</button>
+      <div id="privacy" class="privacy"></div>
       <button id="open-dashboard" class="btn-ghost btn-sm" title="Open dashboard">Dashboard ↗</button>
     </div>
   </header>
@@ -24,7 +24,18 @@
     <section id="view-idle" class="view" hidden>
       <div id="saved-banner" class="saved-banner" hidden></div>
 
-      <div class="field">
+      <!-- One click back into something done before. -->
+      <div class="field" id="recent-field" hidden>
+        <div class="field-label" id="recent-label">Continue</div>
+        <div id="recent" class="recent" role="group" aria-labelledby="recent-label"></div>
+      </div>
+
+      <div class="modes" role="group" aria-label="What to start">
+        <button type="button" id="mode-hunt" class="mode">Hunt</button>
+        <button type="button" id="mode-study" class="mode">Study</button>
+      </div>
+
+      <div class="field" id="program-field">
         <label for="program">Program</label>
         <div class="with-side">
           <select id="program"></select>
@@ -32,12 +43,19 @@
         </div>
       </div>
 
-      <div class="field">
-        <label for="activity">Activity</label>
-        <select id="activity"></select>
+      <div class="field" id="activity-field">
+        <div class="field-label">Activity</div>
+        <div id="activity-host"><select id="activity" aria-label="Activity"></select></div>
+      </div>
+
+      <!-- Takes the place of the two above while studying. -->
+      <div class="field" id="topic-field" hidden>
+        <label for="topic">Topic (optional)</label>
+        <div id="topic-host"></div>
       </div>
 
       <button id="start" class="big-btn go">START</button>
+      <button id="switch-cancel" class="btn-ghost btn-sm discard" hidden>Back to the running timer</button>
 
       <!-- Inline program creation: never leave the popup mid-flow. -->
       <form id="program-form" class="inline-form" hidden>
@@ -66,18 +84,24 @@
     <section id="view-running" class="view" hidden>
       <div class="running-head">
         <span class="live-dot"></span>
-        <span class="running-label">HUNTING</span>
+        <span id="running-label" class="running-label">HUNTING</span>
       </div>
       <div id="clock" class="clock mono">00:00:00</div>
       <div id="running-context" class="running-context"></div>
       <div id="running-since" class="running-since dim"></div>
 
+      <input id="note" class="running-note" type="text" maxlength="200" autocomplete="off"
+        placeholder="Note for this session (optional)" aria-label="Note for this session">
+
       <button id="stop" class="big-btn stop">STOP</button>
-      <button id="discard" class="btn-ghost btn-sm discard">Discard without saving</button>
+      <div class="running-actions">
+        <button id="switch" class="btn-sm" title="Save this session and start another">⇄ Switch</button>
+        <button id="discard" class="btn-ghost btn-sm">Discard</button>
+      </div>
     </section>
   </main>
 
-  <!-- Today's numbers, always visible: the reason to keep the habit. -->
+  <!-- Today only. It starts from zero with each new day. -->
   <section id="today" class="today">
     <div class="today-head">
       <span id="today-date" class="today-date"></span>
@@ -94,8 +118,6 @@
 
   <footer class="pop-foot">
     <button id="add-finding" class="btn-sm">+ Finding</button>
-    <button id="open-findings" class="btn-ghost btn-sm">Findings</button>
-    <button id="open-programs" class="btn-ghost btn-sm">Programs</button>
   </footer>
 
   <!-- Quick finding capture: enough fields to not lose the thought, no more. -->
@@ -114,15 +136,15 @@
         <!-- Filled at boot with the same themed combobox the dashboard uses. -->
         <div id="fs-type-host"></div>
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label for="fs-program">Program</label>
-          <select id="fs-program"></select>
-        </div>
-        <div class="field">
-          <label for="fs-severity">Severity</label>
-          <select id="fs-severity"></select>
-        </div>
+      <div class="field">
+        <div class="field-label">Severity</div>
+        <div id="fs-severity-host"><select id="fs-severity" aria-label="Severity"></select></div>
+      </div>
+      <button type="button" id="fs-more" class="btn-ghost btn-sm sheet-more" aria-expanded="false" aria-controls="fs-extra"></button>
+      <div id="fs-extra" hidden>
+      <div class="field">
+        <label for="fs-program">Program</label>
+        <select id="fs-program"></select>
       </div>
       <div class="field">
         <label for="fs-notes">Notes (optional)</label>
@@ -132,7 +154,8 @@
         <label for="fs-date">Discovery date (optional)</label>
         <input id="fs-date" type="date" autocomplete="off">
       </div>
-      <p class="sheet-hint dim">Saved as <strong>New</strong> with no bounty. Update status and bounty later from Findings.</p>
+      </div>
+      <p class="sheet-hint dim">Saved as <strong>Reported</strong> with no bounty. Change it later in Findings.</p>
       <div class="inline-actions">
         <button type="button" id="fs-cancel" class="btn-sm">Cancel</button>
         <button type="submit" class="btn-primary btn-sm">Save finding</button>
