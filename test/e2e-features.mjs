@@ -1758,6 +1758,20 @@ await check('theme: a glass style, a ready theme and a mix all show at once and 
   assert(await page.evaluate(() => document.documentElement.dataset.glass) === 'liquid', 'undo was not saved');
 });
 
+await check('theme: the toolbar badge changes with it', async () => {
+  const [sw] = session.ctx.serviceWorkers();
+  const colors = () => sw.evaluate(async () => [await chrome.action.getBadgeBackgroundColor({}), await chrome.action.getBadgeTextColor({})].join());
+  const before = await colors();
+  await page.click('[data-k="glass-vivid"]');
+  await page.click('[data-k="preset-52hz"]');
+  await page.waitForTimeout(200);
+  assert(await colors() === '32,34,79,255,255,201,138,255', `badge is ${await colors()}`);
+  await page.click('[data-k="undo"]');
+  await page.click('[data-k="undo"]');
+  await page.waitForTimeout(200);
+  assert(await colors() === before, 'undo left the badge behind');
+});
+
 await check('theme: the popup wears it from its first paint', async () => {
   // Without the page's own script, only the boot copy can have painted this.
   const first = await session.ctx.newPage();

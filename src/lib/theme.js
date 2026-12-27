@@ -390,6 +390,27 @@ function surfaces(theme, c, key) {
   return [...(ON_PAGE.has(key) ? pages : []), ...cards, ...tinted, over(rgbOf(c.menu), glass.float, base)];
 }
 
+/** What the toolbar icon and its running-time badge are painted with. */
+export function toolbarColors(raw) {
+  const theme = readTheme(raw);
+  const c = themeColors(theme);
+  const vars = themeVars(theme);
+  const vivid = theme.glass === 'vivid';
+  // The night sky has one warm colour, and here that is the running time.
+  const bright = sceneOf(theme) ? c.warn : c.accent;
+  const ink = vivid ? vars['--on-fill'] : vars['--on-accent'];
+  const readable = contrast(rgbOf(bright), rgbOf(c.menu)) >= READABLE;
+  return {
+    icon: {
+      from: vivid ? c.fill1 : c.accent,
+      to: vivid ? c.fill2 : hexOf(rgbOf(c.accent).map((v) => v * 0.78)),
+      ink,
+      dot: vivid && sceneOf(theme) ? c.warn : ink,
+    },
+    badge: { back: c.menu, text: readable ? bright : (isLight(c.menu) ? '#000000' : '#ffffff') },
+  };
+}
+
 const worst = (rgb, all) => Math.min(...all.map((s) => contrast(rgb, s)));
 
 /**

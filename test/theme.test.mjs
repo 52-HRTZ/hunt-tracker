@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 import {
   PARTS, PRESETS, GLASS_STYLES, DEFAULT_THEME, MAX_SAVED, presetTheme, presetOf, readTheme, readSavedThemes,
-  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead, sceneOf,
+  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead, sceneOf, toolbarColors, contrast,
 } from '../src/lib/theme.js';
 
 const css = fs.readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
@@ -66,6 +66,18 @@ test('the night sky comes with its background, and never on a light page', () =>
   assert.equal(sceneOf(withPart(DEFAULT_THEME, 'background', { from: '52hz' })), 'stars');
   assert.equal(sceneOf(withPart(sky, 'background', { from: 'neon' })), '');
   assert.equal(sceneOf(withColor(sky, 'background', 'bg', '#ffffff')), '');
+});
+
+test('the toolbar badge follows the theme and is always readable', () => {
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const unreadable = withColor(withColor(DEFAULT_THEME, 'buttons', 'accent', '#ffffff'), 'cards', 'menu', '#ffffff');
+  for (const theme of [...PRESETS.map((p) => presetTheme(p.id)), unreadable]) {
+    const { badge, icon } = toolbarColors(theme);
+    assert.ok(contrast(rgb(badge.back), rgb(badge.text)) >= 4.5, JSON.stringify(badge));
+    assert.ok(contrast(rgb(icon.from), rgb(icon.ink)) >= 3 && contrast(rgb(icon.to), rgb(icon.ink)) >= 3, JSON.stringify(icon));
+  }
+  assert.notDeepEqual(toolbarColors(presetTheme('neon')), toolbarColors(presetTheme('52hz')));
+  assert.deepEqual(toolbarColors(undefined), toolbarColors(DEFAULT_THEME));
 });
 
 test('levels turn a part up and down without inventing colour', () => {

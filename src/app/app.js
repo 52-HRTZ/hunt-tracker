@@ -17,6 +17,7 @@ import { convertFindings } from '../lib/analytics.js';
 import { VULN_TYPES } from '../lib/models.js';
 import { dateKey } from '../lib/time.js';
 import { applyTheme } from '../lib/theme.js';
+import { paintToolbar } from '../lib/toolbar.js';
 
 import { renderDashboard } from './views/dashboard.js';
 import { renderStudy } from './views/study.js';
@@ -74,6 +75,7 @@ async function loadData() {
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
   syncPrivacy(state.data.prefs);
   applyTheme(state.data.settings.theme);
+  paintToolbar(state.data.settings.theme);
   // Aliases are derived from creation order, so they stay the same across
   // screens and renders — a chart masked today matches one masked tomorrow.
   setProgramAliases(state.data.programs);
@@ -152,6 +154,7 @@ function render() {
     onSettingsSaved: (settings) => {
       state.data.settings = settings;
       applyTheme(settings.theme);
+      paintToolbar(settings.theme);
     },
     onPeriodChange: async (period) => {
       state.period = period;

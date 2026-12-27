@@ -54,7 +54,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Settings, activities, backup and CSV | ⚙ at the top of every page |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a
-glance whether the clock is going.
+glance whether the clock is going. It and the icon take the colours of the theme.
 
 ## What it records
 
@@ -160,6 +160,7 @@ src/lib/store.js              chrome.storage: running timer, last-used picks
 src/lib/repo.js               domain operations (the UI's only data API)
 src/lib/analytics.js          pure aggregation engine
 src/lib/theme.js              ready themes, mixing, levels, readability
+src/lib/toolbar.js            the toolbar icon and badge, in the theme's colours
 src/lib/backup.js             JSON/CSV export, JSON import
 src/lib/autobackup.js         the weekly backup file and its reminder
 src/background/service-worker.js   badge only; not the timekeeper
