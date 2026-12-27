@@ -64,9 +64,14 @@ export const SEVERITY_BY_ID = Object.fromEntries(SEVERITIES.map((s) => [s.id, s]
 
 /** Suggested vulnerability types. Free text is always allowed — this is only a datalist. */
 export const VULN_TYPES = [
-  'XSS', 'IDOR', 'SSRF', 'SQL Injection', 'CSRF', 'Open Redirect', 'RCE',
-  'Auth Bypass', 'Business Logic', 'Information Disclosure',
-  'Subdomain Takeover', 'Rate Limiting', 'Race Condition', 'Access Control',
+  // The ten most reported come first: they are the one-click choices.
+  'XSS', 'IDOR', 'SSRF', 'SQL Injection', 'RCE', 'CSRF', 'Auth Bypass',
+  'Access Control', 'Open Redirect', 'Information Disclosure',
+  'Account Takeover', 'Business Logic', 'Cache Poisoning', 'Clickjacking',
+  'Command Injection', 'CORS Misconfiguration', 'File Upload', 'GraphQL',
+  'HTTP Request Smuggling', 'Insecure Deserialization', 'JWT', 'LFI / Path Traversal',
+  'OAuth Misconfiguration', 'Privilege Escalation', 'Prototype Pollution',
+  'Race Condition', 'Rate Limiting', 'SSTI', 'Subdomain Takeover', 'XXE',
 ];
 
 export const PLATFORMS = ['HackerOne', 'Bugcrowd', 'Intigriti', 'YesWeHack', 'Synack', 'Private', 'Self-hosted', 'Other'];

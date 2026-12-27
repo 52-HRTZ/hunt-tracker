@@ -214,6 +214,12 @@ label { display: block; font-size: 11px; text-transform: uppercase; letter-spaci
   color: var(--accent);
 }
 
+.quick-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.quick-pick { padding: 3px 10px; font-size: 12px; border-radius: 999px; color: var(--text-dim); background: transparent; }
+.quick-pick.is-on, .quick-pick.is-on:hover:not(:disabled) {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
+
 /* -------------------------------------------------------- privacy mode -- */
 
 .privacy-btn {

@@ -13,10 +13,10 @@
 
 import {
   REPORTED_STATUSES, ACCEPTED_STATUSES, REJECTED_STATUSES, STATUS_BY_ID, SEVERITY_BY_ID,
-  STUDY_ACTIVITY,
+  STUDY_ACTIVITY, VULN_TYPES,
 } from './models.js';
 import {
-  MS, addDays, dateKey, dateKeyToTs, monthKey, dayKeyRange, hoursOf,
+  MS, addDays, dateKey, dateKeyToTs, monthKey, dayKeyRange, hoursOf, formatMonthLong,
   startOfDay, endOfDay, startOfWeek, startOfMonth, startOfQuarter, startOfYear,
 } from './time.js';
 
@@ -210,6 +210,45 @@ export function byType(findings) {
     }
   }
   return toSortedRows(map);
+}
+
+/** One-click bug types: the ones this hunter logs most, topped up with common ones. */
+export function quickTypes(findings, limit = 10) {
+  const known = new Map(VULN_TYPES.map((t) => [t.toLowerCase(), t]));
+  const counts = new Map();
+  for (const f of findings) {
+    const type = (f.type || '').trim();
+    if (!type) continue;
+    const key = type.toLowerCase();
+    const row = counts.get(key) ?? { label: known.get(key) ?? type, n: 0 };
+    row.n += 1;
+    counts.set(key, row);
+  }
+  const used = [...counts.values()].sort((a, b) => b.n - a.n).map((r) => r.label);
+  return [...new Set([...used, ...VULN_TYPES])].slice(0, limit);
+}
+
+/**
+ * Split findings by the month or quarter they were discovered in, keeping the
+ * order they arrive in. Periods with no findings are not listed.
+ */
+export function groupByPeriod(findings, by = 'month') {
+  const groups = new Map();
+  for (const f of findings) {
+    const month = monthKey(f.createdAt);
+    const [year, m] = month.split('-').map(Number);
+    const q = Math.ceil(m / 3);
+    const key = by === 'quarter' ? `${year}-Q${q}` : month;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        label: by === 'quarter' ? `Q${q} ${year}` : formatMonthLong(month),
+        findings: [],
+      });
+    }
+    groups.get(key).findings.push(f);
+  }
+  return [...groups.values()];
 }
 
 export function bySeverity(findings) {

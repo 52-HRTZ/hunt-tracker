@@ -7,15 +7,16 @@
  */
 
 import {
-  el, clear, sectionCard, table, money, num, pill, toast, reportError, coarseDuration,
-  combobox, modal, programLabel, numberInput, findingTitle, isPrivate, MASK,
+  el, clear, sectionCard, table, money, pill, toast, reportError, coarseDuration,
+  combobox, modal, programLabel, numberInput, findingTitle, isPrivate, MASK, quickPicks, currencyNote, maskDetail,
 } from '../ui.js';
 import {
   FINDING_STATUSES, SEVERITIES, VULN_TYPES, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
 import { formatDayLong, formatDayShort, dateKey, parseDateInput } from '../../lib/time.js';
-import { reportedAt, triagedAt, paidAtOf, sumMoney } from '../../lib/analytics.js';
+import { reportedAt, triagedAt, paidAtOf, sumMoney, groupByPeriod, quickTypes } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
+import * as store from '../../lib/store.js';
 import { bindDraftForm } from '../../lib/drafts.js';
 
 const FIELD_LABELS = {
@@ -30,10 +31,10 @@ const FIELD_LABELS = {
 };
 
 /** Local UI state that must survive a re-render of the list. */
-const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false };
+const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false, scrollTop: 0, collapsed: new Set() };
 
 export function renderFindings(root, ctx) {
-  const { programs, findings, moneyFindings, settings } = ctx;
+  const { programs, findings, moneyFindings, settings, prefs } = ctx;
   const currency = settings.defaultCurrency;
   const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name, { noneLabel: '—' });
 
@@ -86,55 +87,92 @@ export function renderFindings(root, ctx) {
       onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
     }, '+ New finding'));
 
-  /* --------------------------------------------------------------- rows -- */
+  /* --------------------------------------------------------------- list -- */
   const rowOf = (f) => {
     const st = STATUS_BY_ID[f.status];
     const sv = SEVERITY_BY_ID[f.severity];
+    const day = dateKey(f.createdAt);
+    return el('button', {
+      class: 'finding-row',
+      style: { borderLeftColor: sv?.color ?? 'var(--line)' },
+      onClick: () => { ui.editingId = f.id; ui.creating = false; ctx.rerender(); },
+    },
+      el('span', { class: 'finding-date dim', title: formatDayLong(day) }, formatDayShort(day)),
+      el('span', { class: 'finding-main' },
+        el('span', { class: 'finding-title truncate', title: findingTitle(f) }, findingTitle(f)),
+        el('span', { class: 'finding-meta dim truncate' },
+          el('span', { class: 'finding-ref mono' }, `#${f.ref}`),
+          [f.type, f.programId ? programName(f.programId) : null].filter(Boolean).map((t) => ` · ${t}`))),
+      el('span', { class: 'finding-severity', style: { color: sv?.color ?? null } }, sv?.label ?? f.severity),
+      el('span', { class: 'finding-status' }, pill(st?.label ?? f.status, st?.color ?? '#64748b')),
+      el('span', { class: `finding-bounty mono ${f.status === 'paid' && f.bounty ? 'tone-money' : 'dim'}` },
+        f.bounty ? money(f.bounty, f.currency) : '—'));
+  };
+
+  const countText = (list) => {
+    const paid = list.filter((f) => f.status === 'paid');
     return [
-      el('span', { class: 'mono dim' }, `#${f.ref}`),
-      el('button', {
-        class: 'link-btn truncate',
-        title: findingTitle(f),
-        onClick: () => { ui.editingId = f.id; ui.creating = false; ctx.rerender(); },
-      }, findingTitle(f)),
-      el('span', { class: 'dim truncate' }, f.type || '—'),
-      programName(f.programId),
-      pill(sv?.label ?? f.severity, sv?.color ?? '#64748b'),
-      pill(st?.label ?? f.status, st?.color ?? '#64748b'),
-      el('span', { class: f.status === 'paid' && f.bounty ? 'tone-money mono' : 'dim mono' },
-        f.bounty ? money(f.bounty, f.currency) : '—'),
-      el('span', { class: 'dim nowrap', title: formatDayLong(dateKey(f.createdAt)) },
-        formatDayShort(dateKey(f.createdAt))),
-    ];
+      `${list.length} finding${list.length === 1 ? '' : 's'}`,
+      ...(paid.length ? [`${paid.length} paid`, money(sumMoney(paid.map((f) => amounts.get(f.id))), currency)] : []),
+    ].join(' · ');
   };
 
   function refresh() {
     const visible = visibleFindings();
-    clear(pane).append(table(
-      ['#', 'Title', 'Type', 'Program', 'Severity', 'Status',
-        { label: 'Bounty', align: 'right' }, 'Discovered'],
-      visible.map(rowOf),
-      { emptyText: findings.length ? 'No findings match these filters' : 'No findings yet — create one when you find something' },
-    ));
-    const paid = visible.filter((f) => f.status === 'paid');
-    totals.textContent = `${visible.length} of ${findings.length} shown · ${paid.length} paid · ${money(sumMoney(paid.map((f) => amounts.get(f.id))), currency)}`;
+    const by = prefs.findingsGroup;
+    clear(pane);
+    if (!visible.length) {
+      pane.append(el('div', { class: 'empty' }, findings.length
+        ? 'No findings match these filters' : 'No findings yet — create one when you find something'));
+    }
+    for (const group of groupByPeriod(visible, by)) {
+      const section = el('details', { class: 'finding-group', open: !ui.collapsed.has(group.key) },
+        el('summary', { class: 'finding-group-head' },
+          el('span', { class: 'finding-group-name' }, group.label),
+          el('span', { class: 'dim' }, countText(group.findings))),
+        el('div', { class: 'finding-rows' }, group.findings.map(rowOf)));
+      section.addEventListener('toggle', () => {
+        if (section.open) ui.collapsed.delete(group.key); else ui.collapsed.add(group.key);
+      });
+      pane.append(section);
+    }
+    totals.textContent = visible.length === findings.length
+      ? countText(visible) : `${visible.length} of ${findings.length} shown · ${countText(visible)}`;
+    for (const btn of groupBar.children) btn.classList.toggle('is-active', btn.dataset.by === by);
   }
+
+  const groupBar = el('div', { class: 'period-bar' },
+    [['month', 'Monthly'], ['quarter', 'Quarterly']].map(([by, label]) => el('button', {
+      class: 'period-btn',
+      dataset: { by },
+      onClick: () => {
+        prefs.findingsGroup = by;
+        refresh();
+        store.setPrefs({ findingsGroup: by })
+          .catch((err) => console.warn('[bug-hunt-tracker] could not persist grouping', err));
+      },
+    }, label)));
   refresh();
 
   // The page never scrolls: the head is pinned and the list owns the only
   // scrollbar, so "+ New finding" is always one click away.
   const listCard = el('section', { class: 'panel panel-fill' },
     el('div', { class: 'panel-head' },
-      el('h3', {}, 'All Findings'),
-      totals),
+      totals,
+      groupBar),
     pane);
 
   root.append(el('div', { class: 'fixed-view' },
     el('div', { class: 'fixed-head view-head' },
       el('div', {}, el('h2', {}, 'Findings'),
-        el('div', { class: 'dim' }, 'Newest first · numbers are permanent')),
+        el('div', { class: 'dim' }, 'By discovery date, newest first'),
+        currencyNote(moneyFindings, { from: 0, to: Number.MAX_SAFE_INTEGER })),
       filters),
     el('div', { class: 'fixed-body' }, listCard)));
+
+  // Opening or closing a finding redraws the view; stay where the user was.
+  pane.scrollTop = ui.scrollTop;
+  pane.addEventListener('scroll', () => { ui.scrollTop = pane.scrollTop; });
 
   // The editor is a dialog, so opening it never pushes the list down.
   if (ui.creating) root.append(renderEditor(null, ctx));
@@ -186,6 +224,7 @@ function renderEditor(finding, ctx) {
     placeholder: 'Type to search or enter your own',
   });
   const typeInput = typeCombo.input;
+  const typePicks = quickPicks(typeCombo, quickTypes(ctx.findings));
   const programSelect = el('select', {},
     el('option', { value: '' }, 'No program'),
     programs.map((p) => {
@@ -205,7 +244,6 @@ function renderEditor(finding, ctx) {
   });
   const currencySelect = el('select', {},
     CURRENCIES.map((c) => el('option', { value: c, selected: values.currency === c || null }, c)));
-  const urlInput = el('input', { type: 'text', value: values.url ?? '', placeholder: 'https://…' });
   const notesInput = el('textarea', { rows: '4', placeholder: 'Endpoint, repro steps, triage notes…' }, values.notes ?? '');
   const discoveryDateInput = el('input', {
     type: 'date',
@@ -227,10 +265,10 @@ function renderEditor(finding, ctx) {
       status: statusSelect,
       bounty: bountyInput,
       currency: currencySelect,
-      url: urlInput,
       notes: notesInput,
       ...(isNew ? { discoveryDate: discoveryDateInput } : {}),
     },
+    onRestore: typePicks.sync,
   });
   draft.restore().then((restored) => {
     if (restored) toast('Restored your unsaved draft');
@@ -254,7 +292,6 @@ function renderEditor(finding, ctx) {
       status: statusSelect.value,
       bounty: Math.max(0, Number(bountyInput.value) || 0),
       currency: currencySelect.value,
-      url: urlInput.value.trim(),
       notes: notesInput.value,
     };
     if (isNew) {
@@ -317,21 +354,19 @@ function renderEditor(finding, ctx) {
 
   const form = el('div', { class: 'editor-form' },
     field('Title', titleInput),
+    field('Vulnerability type', el('div', {}, typeCombo.wrap, typePicks.wrap)),
     el('div', { class: 'field-row' },
-      field('Vulnerability type', typeCombo.wrap),
-      field('Program', programSelect)),
+      field('Program', programSelect),
+      isNew ? field('Discovery date', discoveryDateInput) : null),
     el('div', { class: 'field-row' },
       field('Severity', severitySelect),
       field('Status', statusSelect)),
     el('div', { class: 'field-row' },
       field('Bounty', bountyInput),
       field('Currency', currencySelect)),
-    field('Reference URL', urlInput),
-    isNew ? field('Discovery date', el('div', {},
-      discoveryDateInput,
-      el('span', { class: 'dim', style: { fontSize: '11px', marginTop: '4px', display: 'block' } },
-        'Leave blank to use today. Set this if you found it on a different day.'))) : null,
-    field('Notes', notesInput));
+    field('Notes', notesInput),
+    // The form no longer asks for a URL. One saved earlier is still shown.
+    values.url ? el('div', { class: 'dim hint truncate' }, 'Saved link: ', savedLink(values.url)) : null);
 
   const body = el('div', { class: 'editor-wrap' },
     quickStatus,
@@ -352,6 +387,13 @@ function renderEditor(finding, ctx) {
       el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Create finding' : 'Save changes'),
     ].filter(Boolean),
   });
+}
+
+/** Only web addresses become links; anything else is shown as plain text. */
+function savedLink(url) {
+  return /^https?:\/\//i.test(url) && !isPrivate()
+    ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url)
+    : maskDetail(url);
 }
 
 /* ------------------------------------------------------------- history -- */

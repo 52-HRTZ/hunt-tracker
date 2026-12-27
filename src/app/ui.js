@@ -352,14 +352,15 @@ export function errorPanel(context, err) {
  * native select cannot accept free text and its dropdown cannot be themed on
  * every platform — which is exactly the white-on-dark clash this replaces.
  *
- * Returns { wrap, input } — `wrap` goes in the DOM, `input` holds the value.
+ * Returns { wrap, input, pick } — `wrap` goes in the DOM, `input` holds the
+ * value, `pick(value)` sets it as if it had been chosen from the list.
  */
 export function combobox({
   value = '',
   options = [],
   placeholder = '',
   onChange = null,
-  maxVisible = 8,
+  maxVisible = 40,
 } = {}) {
   const input = el('input', {
     type: 'text',
@@ -488,7 +489,28 @@ export function combobox({
     else if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); close(); }
   });
 
-  return { wrap, input };
+  return { wrap, input, pick: commit };
+}
+
+/**
+ * One-click choices under a combobox. Returns { wrap, sync }; call sync() after
+ * setting the input from code, since that fires no event.
+ */
+export function quickPicks(combo, choices) {
+  const buttons = choices.map((choice) => el('button', {
+    type: 'button', class: 'quick-pick', 'aria-pressed': 'false', onClick: () => combo.pick(choice),
+  }, choice));
+  const sync = () => {
+    const value = combo.input.value.trim().toLowerCase();
+    buttons.forEach((b, i) => {
+      const on = choices[i].toLowerCase() === value;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  };
+  combo.input.addEventListener('input', sync);
+  sync();
+  return { wrap: el('div', { class: 'quick-picks' }, buttons), sync };
 }
 
 /* --------------------------------------------------------------- modal -- */

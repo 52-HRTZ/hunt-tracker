@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   convertFindings, unconvertedTotals, summarize, longestStreak, byTopic, knownTopics,
   studySessions, goalProgress, daysInMonth, monthRange, yearReview, studyReview,
-  byProgram, monthlySeries,
+  byProgram, monthlySeries, groupByPeriod, quickTypes,
 } from '../src/lib/analytics.js';
 import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
 import { makeSession, makeGoal, makeFinding } from '../src/lib/models.js';
@@ -121,4 +121,21 @@ test('the study review covers study sessions of that year only', () => {
   assert.equal(r.bestDay.key, '2027-03-01');
   assert.equal(r.longestSession.durationMs, 80 * 60000);
   assert.equal(studyReview(2025, []).bestDay, null);
+});
+
+test('findings group by month or quarter in the order given', () => {
+  const list = [[2027, 4, 1], [2027, 3, 31], [2027, 1, 1], [2026, 12, 31]]
+    .map(([y, m, d]) => makeFinding({ createdAt: at(y, m, d) }));
+  assert.deepEqual(groupByPeriod(list).map((g) => g.label),
+    ['April 2027', 'March 2027', 'January 2027', 'December 2026']);
+  assert.deepEqual(groupByPeriod(list, 'quarter').map((g) => [g.label, g.findings.length]),
+    [['Q2 2027', 1], ['Q1 2027', 2], ['Q4 2026', 1]]);
+});
+
+test('quick bug types lead with the ones used most and fill up with common ones', () => {
+  const list = ['My Type', 'my type', 'ssrf', ''].map((type) => makeFinding({ type }));
+  const picks = quickTypes(list);
+  assert.deepEqual(picks.slice(0, 3), ['My Type', 'SSRF', 'XSS']);
+  assert.equal(picks.length, 10);
+  assert.equal(new Set(picks).size, 10);
 });

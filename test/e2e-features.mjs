@@ -203,7 +203,7 @@ await check('app: "Discard draft" clears it, Close does not', async () => {
 await check('the new-finding form opens in a dialog that never moves the list', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table');
+  await page.waitForSelector('.finding-row, .empty');
   const listBefore = await page.locator('.panel-fill').boundingBox();
 
   await page.click('button:text("+ New finding")');
@@ -243,10 +243,10 @@ await check('newest is at the top, and numbers are the creation order', async ()
 
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const rows = await page.$$eval('.table tbody tr', (ns) => ns.map((r) => ({
-    no: r.querySelector('td')?.textContent.trim(),
-    title: r.querySelector('.link-btn')?.textContent.trim(),
+  await page.waitForSelector('.finding-row');
+  const rows = await page.$$eval('.finding-row', (ns) => ns.map((r) => ({
+    no: r.querySelector('.finding-ref')?.textContent.trim(),
+    title: r.querySelector('.finding-title')?.textContent.trim(),
   })));
   const titles = rows.map((r) => r.title);
   assert(titles.indexOf('Newest find') < titles.indexOf('Middle find')
@@ -262,17 +262,17 @@ await check('newest is at the top, and numbers are the creation order', async ()
 });
 
 await check('numbers stay put when a finding is added', async () => {
-  const before = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const before = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
 
   await page.evaluate(async () => {
     const repo = await import('./../lib/repo.js');
     await repo.createFinding({ title: 'Added after', type: 'CSRF', status: 'new' });
   });
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const after = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  await page.waitForSelector('.finding-row');
+  const after = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
 
   for (const [title, no] of Object.entries(before)) {
     assert(after[title] === no, `${title} changed from ${no} to ${after[title]}`);
@@ -281,21 +281,21 @@ await check('numbers stay put when a finding is added', async () => {
 });
 
 await check('numbers stay put when a finding is deleted', async () => {
-  const before = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const before = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
   const removedNo = before['Middle find'];
 
-  await page.click('.link-btn:text("Middle find")');
+  await page.click('.finding-title:text("Middle find")');
   await page.waitForSelector('.editor-form');
   page.once('dialog', (d) => d.accept());
   await page.click('button:text("Delete")');
   await page.waitForTimeout(900);
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await page.waitForSelector('.finding-row');
 
-  const after = await page.$$eval('.table tbody tr', (ns) => Object.fromEntries(ns.map((r) => [
-    r.querySelector('.link-btn').textContent.trim(), r.querySelector('td').textContent.trim()])));
+  const after = await page.$$eval('.finding-row', (ns) => Object.fromEntries(ns.map((r) => [
+    r.querySelector('.finding-title').textContent.trim(), r.querySelector('.finding-ref').textContent.trim()])));
   assert(!('Middle find' in after), 'the finding should be gone');
   for (const [title, no] of Object.entries(before)) {
     if (title === 'Middle find') continue;
@@ -331,7 +331,7 @@ await check('typing filters the suggestions and a suggestion can be picked', asy
 
 await check('a brand-new custom type is accepted and remembered', async () => {
   await page.fill('.editor-form input[type=text] >> nth=0', 'Custom type finding');
-  await page.fill('.combo-input', 'Prototype Pollution');
+  await page.fill('.combo-input', 'Protobuf Confusion');
   await page.click('button:text("Create finding")');
   await page.waitForTimeout(900);
 
@@ -339,7 +339,7 @@ await check('a brand-new custom type is accepted and remembered', async () => {
     const repo = await import('./../lib/repo.js');
     return { custom: await repo.listCustomVulnTypes() };
   });
-  assert(saved.custom.includes('Prototype Pollution'), `not remembered: ${JSON.stringify(saved.custom)}`);
+  assert(saved.custom.includes('Protobuf Confusion'), `not remembered: ${JSON.stringify(saved.custom)}`);
 
   await page.goto(appUrl('#findings'));
   await page.reload();
@@ -350,7 +350,7 @@ await check('a brand-new custom type is accepted and remembered', async () => {
   await page.fill('.combo-input', 'proto');
   await page.waitForTimeout(250);
   const opts = await page.$$eval('.combo-option', (ns) => ns.map((n) => n.textContent));
-  assert(opts.includes('Prototype Pollution'), `custom type not suggested: ${opts.join(',')}`);
+  assert(opts.includes('Protobuf Confusion'), `custom type not suggested: ${opts.join(',')}`);
   await page.fill('.combo-input', '');
   await page.click('button:text("Close")');
 });
@@ -359,8 +359,8 @@ await check('a brand-new custom type is accepted and remembered', async () => {
 
 await check('"Pending Program" is selectable and renders its own badge', async () => {
   await page.goto(appUrl('#findings'));
-  await page.waitForSelector('.table tbody tr');
-  await page.click('.link-btn:text("Newest find")');
+  await page.waitForSelector('.finding-row');
+  await page.click('.finding-title:text("Newest find")');
   await page.waitForSelector('.editor-form');
   const statusOpts = await page.$$eval('.editor-form select >> nth=2',
     (ns) => [...ns[0].options].map((o) => o.textContent));
@@ -371,8 +371,8 @@ await check('"Pending Program" is selectable and renders its own badge', async (
   await page.waitForTimeout(900);
 
   await page.goto(appUrl('#findings'));
-  await page.waitForSelector('.table tbody tr');
-  const badge = await page.$$eval('.table tbody tr', (ns) => {
+  await page.waitForSelector('.finding-row');
+  const badge = await page.$$eval('.finding-row', (ns) => {
     const row = ns.find((r) => r.textContent.includes('Newest find'));
     const pills = [...row.querySelectorAll('.pill')];
     const p = pills[pills.length - 1];
@@ -385,10 +385,10 @@ await check('"Pending Program" is selectable and renders its own badge', async (
 await check('statuses filter by Pending Program', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await page.waitForSelector('.finding-row');
   await page.selectOption('.filter-select >> nth=0', 'pending');
   await page.waitForTimeout(300);
-  const rows = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  const rows = await page.$$eval('.finding-row', (ns) => ns.length);
   assert(rows === 1, `expected one pending finding, got ${rows}`);
   await page.selectOption('.filter-select >> nth=0', 'all');
 });
@@ -519,8 +519,8 @@ await check('money CHARTS are withheld, not just their labels', async () => {
 await check('masking reaches the findings list, totals and goals', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const body = await page.textContent('.panel:has(table)');
+  await page.waitForSelector('.finding-row');
+  const body = await page.textContent('.panel-fill');
   assert(!/\$\d/.test(body), `an amount leaked into the findings list: ${body.replace(/\s+/g, ' ').slice(0, 200)}`);
   assert(/••••/.test(body), 'expected masked amounts in the list');
 
@@ -681,7 +681,7 @@ await check('popup: a custom type is accepted and later suggested', async () => 
   await pop.click('#add-finding');
   await pop.waitForSelector('#finding-sheet:not([hidden])');
   await pop.fill('#fs-title', 'Popup custom type finding');
-  await pop.fill('#fs-type', 'Cache Poisoning');
+  await pop.fill('#fs-type', 'Cache Key Confusion');
   await pop.click('#finding-form button[type=submit]');
   await pop.waitForTimeout(900);
   await pop.close();
@@ -696,7 +696,7 @@ await check('popup: a custom type is accepted and later suggested', async () => 
   await again.fill('#fs-type', 'cache');
   await again.waitForTimeout(300);
   const opts = await again.$$eval('.combo-option', (ns) => ns.map((n) => n.textContent));
-  assert(opts.includes('Cache Poisoning'), `custom type not suggested: ${opts.join(',')}`);
+  assert(opts.includes('Cache Key Confusion'), `custom type not suggested: ${opts.join(',')}`);
   await again.close();
 });
 
@@ -937,19 +937,19 @@ await check('privacy mode hides program names behind stable aliases', async () =
   });
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await page.waitForSelector('.finding-row');
 
   const names = await page.evaluate(async () => {
     const repo = await import('./../lib/repo.js');
     return (await repo.listPrograms()).map((p) => p.name);
   });
 
-  const visible = await page.textContent('.panel:has(table)');
+  const visible = await page.textContent('.panel-fill');
   assert(names.some((n) => visible.includes(n)), 'names should be visible before the toggle');
 
   await page.click('#privacy-toggle');
   await page.waitForTimeout(400);
-  const hidden = await page.textContent('.panel:has(table)');
+  const hidden = await page.textContent('.panel-fill');
   for (const n of names) {
     assert(!hidden.includes(n), `program name "${n}" leaked while hidden`);
   }
@@ -974,13 +974,13 @@ await check('privacy mode hides program names behind stable aliases', async () =
   // Search still works on hidden data.
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const before = await page.$$eval('.table tbody tr', (ns) => ns.length);
-  const term = await page.$eval('.table tbody tr .link-btn',
+  await page.waitForSelector('.finding-row');
+  const before = await page.$$eval('.finding-row', (ns) => ns.length);
+  const term = await page.$eval('.finding-row .finding-title',
     (n) => n.textContent.trim().split(' ')[0]);
   await page.fill('.filter-search', term);
   await page.waitForTimeout(300);
-  const after = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  const after = await page.$$eval('.finding-row', (ns) => ns.length);
   assert(after > 0 && after <= before,
     `search must still filter while hidden (term "${term}": ${before} -> ${after})`);
   await page.fill('.filter-search', '');
@@ -988,7 +988,7 @@ await check('privacy mode hides program names behind stable aliases', async () =
   // Turning it off restores the real names.
   await page.click('#privacy-toggle');
   await page.waitForTimeout(400);
-  const restored = await page.textContent('.panel:has(table)');
+  const restored = await page.textContent('.panel-fill');
   assert(names.some((n) => restored.includes(n)), 'names must come back');
   assert(!/Program \d/.test(restored), 'aliases should be gone');
 });
@@ -1067,7 +1067,7 @@ await check('the page never scrolls — only the inner pane does', async () => {
   for (const [w, h] of [[1366, 768], [1920, 1080]]) {
     await page.setViewportSize({ width: w, height: h });
     for (const [hash, sel] of [
-      ['#findings', '.table'], ['#goals', '.goal-row'],
+      ['#findings', '.finding-row'], ['#goals', '.goal-row'],
       ['#programs', '.table'], ['#data', '.panel'],
     ]) {
       await page.goto(appUrl(hash));
@@ -1092,26 +1092,26 @@ await check('the findings list scrolls inside its own pane, header stays put', a
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await page.waitForSelector('.finding-row');
 
   const pane = page.locator('.scroll-pane').first();
-  const headBefore = await page.locator('.table thead th').first().boundingBox();
+  const headBefore = await page.locator('.finding-group-head').first().boundingBox();
   const canScroll = await pane.evaluate((n) => n.scrollHeight > n.clientHeight + 1);
   assert(canScroll, 'the list pane should have something to scroll');
 
-  await pane.evaluate((n) => { n.scrollTop = 400; });
+  await pane.evaluate((n) => { n.scrollTop = 350; });
   await page.waitForTimeout(250);
   const r = await page.evaluate(() => ({
     paneScrolled: document.querySelector('.scroll-pane').scrollTop,
     pageScrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
     filtersVisible: document.querySelector('.filter-search').getBoundingClientRect().top > 0,
   }));
-  const headAfter = await page.locator('.table thead th').first().boundingBox();
+  const headAfter = await page.locator('.finding-group-head').first().boundingBox();
   assert(r.paneScrolled > 300, 'the pane should have scrolled');
   assert(!r.pageScrolls, 'the page must still not scroll');
   assert(r.filtersVisible, 'the filters must stay on screen');
   assert(Math.abs(headAfter.y - headBefore.y) < 2,
-    `the table header must stay sticky (${headBefore.y} -> ${headAfter.y})`);
+    `the month heading must stay sticky (${headBefore.y} -> ${headAfter.y})`);
 });
 
 await check('goals fit one screen: list and chart side by side', async () => {
@@ -1199,16 +1199,16 @@ const setTimer = (minutesAgo) => page.evaluate(async (m) => {
 await check('typing in the findings search keeps focus and every letter', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await page.waitForSelector('.finding-row');
   await page.click('.filter-search');
   await page.keyboard.type('bulk finding 7', { delay: 20 });
   assert(await page.inputValue('.filter-search') === 'bulk finding 7', 'letters were lost');
-  const rows = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  const rows = await page.$$eval('.finding-row', (ns) => ns.length);
   assert(rows === 1, `expected one match, got ${rows}`);
 });
 
 await check('returning to the tab does not rebuild an open form', async () => {
-  await page.click('.table tbody .link-btn');
+  await page.click('.finding-row');
   await page.waitForSelector('.modal textarea');
   await page.click('.modal textarea');
   await page.keyboard.type('half a thought');
@@ -1233,13 +1233,58 @@ await check('a quick status change survives saving a form with a draft', async (
 await check('privacy mode hides finding titles', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
+  await page.waitForSelector('.finding-row');
   await page.click('#privacy-toggle');
   await page.waitForTimeout(300);
-  const html = await page.innerHTML('.table');
+  const html = await page.innerHTML('.panel-fill');
   assert(!/Bulk finding/.test(html), 'a title is still in the list');
   assert(/Finding #5\d\d/.test(html), 'expected the number instead');
   await page.click('#privacy-toggle');
+});
+
+await check('findings are divided by month or by quarter, and the choice sticks', async () => {
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.finding-group');
+  const heads = () => page.$$eval('.finding-group-name', (ns) => ns.map((n) => n.textContent));
+  const months = await heads();
+  assert(months.every((h) => /^[A-Z][a-z]+ \d{4}$/.test(h)), `not months: ${months}`);
+  const rows = await page.$$eval('.finding-row', (ns) => ns.length);
+  await page.click('.period-btn:text("Quarterly")');
+  assert((await heads()).every((h) => /^Q[1-4] \d{4}$/.test(h)), `not quarters: ${await heads()}`);
+  assert(await page.$$eval('.finding-row', (ns) => ns.length) === rows, 'regrouping must not lose findings');
+  await page.waitForTimeout(200);
+  await page.reload();
+  await page.waitForSelector('.finding-group');
+  assert(/^Q/.test((await heads())[0]), 'the choice was not remembered');
+  await page.click('.period-btn:text("Monthly")');
+});
+
+await check('a bug type can be picked with one click, and the URL field is gone', async () => {
+  await page.click('button:text("+ New finding")');
+  const picks = await page.$$eval('.modal .quick-pick', (ns) => ns.map((n) => n.textContent));
+  assert(picks.length === 10, `expected ten choices, got ${picks}`);
+  await page.click('.modal .quick-pick:text-is("SSRF")');
+  assert(await page.inputValue('.modal .combo-input') === 'SSRF', 'the choice did not fill the field');
+  assert(await page.$('.quick-pick.is-on:text-is("SSRF")'), 'the choice is not marked');
+  assert(!/Reference URL/i.test(await page.textContent('.modal')), 'the URL field is still there');
+  page.once('dialog', (d) => d.accept());
+  await page.click('button:text("Discard draft")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+});
+
+await check('a URL saved earlier survives an edit and is still shown', async () => {
+  const id = await page.evaluate(async () => (await (await import('./../lib/repo.js'))
+    .createFinding({ title: 'Has a link', url: 'https://example.com/report/1' })).id);
+  await page.reload();
+  await page.click('.finding-row:has-text("Has a link")');
+  assert(await page.getAttribute('.modal .hint a', 'href') === 'https://example.com/report/1', 'link not shown');
+  await page.fill('.modal textarea', 'edited');
+  await page.click('button:text("Save changes")');
+  await page.waitForTimeout(500);
+  const saved = await page.evaluate(async (fid) => (await import('./../lib/repo.js')).getFinding(fid), id);
+  assert(saved.notes === 'edited' && saved.url === 'https://example.com/report/1', `url became "${saved.url}"`);
+  await page.click('.modal-foot button:text("Close")');
 });
 
 await check('a session can be added by hand, edited, and moves with its date', async () => {
@@ -1372,7 +1417,7 @@ await check('every view still renders', async () => {
     ['#study', '.stat-grid .stat', 'Study'],
     ['#year', '.map-grid', 'Year'],
     ['#analytics', '.stat-grid .stat', 'Analytics'],
-    ['#findings', '.table tbody tr', 'Findings'],
+    ['#findings', '.finding-row', 'Findings'],
     ['#programs', '.table tbody tr', 'Programs'],
     ['#goals', '.view-head', 'Goals'],
     ['#data', '.panel', 'Data'],

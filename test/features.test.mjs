@@ -228,7 +228,7 @@ test('defaults are offered and match the agreed list', () => {
   assert.ok(models.VULN_TYPES.includes('XSS'));
   assert.ok(models.VULN_TYPES.includes('IDOR'));
   assert.ok(models.VULN_TYPES.includes('Access Control'));
-  assert.equal(models.VULN_TYPES.length, 14);
+  assert.equal(new Set(models.VULN_TYPES.map((t) => t.toLowerCase())).size, models.VULN_TYPES.length, 'no duplicates');
 });
 
 test('custom types are suggested after the defaults', () => {

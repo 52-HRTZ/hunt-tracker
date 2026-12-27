@@ -10,7 +10,7 @@ import * as repo from '../lib/repo.js';
 import { bindDraftForm } from '../lib/drafts.js';
 // The very same component the dashboard uses, so the two cannot drift.
 import {
-  combobox, setProgramAliases, programLabel, setPrivacy as setPrivacyFlag,
+  combobox, quickPicks, setProgramAliases, programLabel, setPrivacy as setPrivacyFlag,
 } from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
@@ -20,7 +20,7 @@ import {
 import {
   formatClock, formatDuration, formatDayLong, formatTimeOfDay, dateKey, parseDateInput,
 } from '../lib/time.js';
-import { dayReport, currentStreak, convertFindings, knownTopics } from '../lib/analytics.js';
+import { dayReport, currentStreak, convertFindings, knownTopics, quickTypes } from '../lib/analytics.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -94,7 +94,8 @@ function openApp(hash = '') {
  * Replace the plain field with the themed searchable combobox. It keeps the
  * id `fs-type`, so the draft binding and the save handler are unchanged.
  */
-function buildTypeCombo(settings) {
+let typePicks = null;
+async function buildTypeCombo(settings) {
   const host = $('fs-type-host');
   if (!host) return;
   const custom = Array.isArray(settings?.customVulnTypes) ? settings.customVulnTypes : [];
@@ -112,8 +113,8 @@ function buildTypeCombo(settings) {
     placeholder: 'Type to search or enter your own',
   });
   combo.input.id = 'fs-type';
-  host.textContent = '';
-  host.appendChild(combo.wrap);
+  typePicks = quickPicks(combo, quickTypes(await repo.listFindings(), 6));
+  host.replaceChildren(combo.wrap, typePicks.wrap);
 }
 
 /** The study topic, suggesting the ones used before. */
@@ -426,8 +427,10 @@ function openFindingSheet() {
   $('fs-type').value = '';
   $('fs-notes').value = '';
   $('fs-date').value = '';
+  typePicks.sync();
   sheet.hidden = false;
   findingDraftHandle().restore().then((restored) => {
+    typePicks.sync();
     if (restored) toast('Restored your unsaved draft');
     $('fs-title').focus();
   });
@@ -480,8 +483,7 @@ async function boot() {
     syncPrivacyButton();
 
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
-    buildTypeCombo(settings);
-    await buildTopicCombo();
+    await Promise.all([buildTypeCombo(settings), buildTopicCombo()]);
 
     await render();
   } catch (err) {
