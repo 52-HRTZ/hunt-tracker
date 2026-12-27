@@ -1,7 +1,7 @@
 /**
  * Theme — the look of the whole app and the popup.
  *
- * Pick a glass style, then a ready theme, then change any part: take its
+ * Pick a glass style, then a ready theme, then an icon, then change any part: take its
  * colours from another ready theme, or set them one by one. Every change shows
  * at once, everywhere, and is saved as it is made; Undo steps back through them.
  */
@@ -15,6 +15,7 @@ import {
   GLASS_STYLES, PARTS, PRESETS, PRESET_BY_ID, MIDDLE,
   readTheme, readSavedThemes, saveThemeAs, presetTheme, presetOf, sameTheme, colorsOf,
   pickedColor, withColor, withPart, themeVars, themeColors, hardToRead, applyTheme, sceneOf,
+  ICONS, FOLLOW_THEME, readIcon, iconColors, iconVars,
 } from '../../lib/theme.js';
 
 const UNDO_STEPS = 40;
@@ -27,6 +28,7 @@ export function renderTheme(root, ctx) {
 
   let settings = ctx.settings;
   let theme = readTheme(settings.theme);
+  let icon = readIcon(settings.icon);
 
   /* ---- changing ---- */
 
@@ -40,27 +42,39 @@ export function renderTheme(root, ctx) {
     }
   }
 
+  /** What Undo puts back: the setting that was changed, as it was. */
+  const remember = (patch) => { ui.past = [...ui.past, patch].slice(-UNDO_STEPS); };
+
   /** One finished change: remembered for Undo, shown and saved. */
   function change(next, before = theme) {
     if (sameTheme(next, before)) { draw(); return; }
-    ui.past = [...ui.past, before].slice(-UNDO_STEPS);
+    remember({ theme: before });
     show(next);
     draw();
     save({ theme: next });
   }
 
-  function show(next) {
-    theme = next;
-    applyTheme(theme);
+  function changeIcon(next) {
+    if (next === icon) return;
+    remember({ icon });
+    show(theme, next);
+    draw();
+    save({ icon: next });
+  }
+
+  function show(nextTheme, nextIcon = icon) {
+    theme = nextTheme;
+    icon = nextIcon;
+    applyTheme(theme, icon);
   }
 
   function undo() {
     const before = ui.past.at(-1);
     if (!before) return;
     ui.past = ui.past.slice(0, -1);
-    show(before);
+    show(before.theme ?? theme, before.icon ?? icon);
     draw();
-    save({ theme: before });
+    save(before);
   }
 
   /** A slider or colour box: shown on every step, saved once when let go. */
@@ -144,6 +158,19 @@ export function renderTheme(root, ctx) {
           }, '✕'))))) : null);
   }
 
+  /** On the toolbar, and beside the name on every page. */
+  function iconPanel() {
+    const button = (id, label, colors, text = null) => el('button', {
+      type: 'button', class: `icon-tile${icon === id ? ' is-on' : ''}`, 'aria-pressed': String(icon === id),
+      title: label, 'aria-label': label, dataset: { k: `icon-${id}` }, onClick: () => changeIcon(id),
+    }, el('span', { class: 'app-icon', style: iconVars(colors) }), text ? el('span', {}, text) : null);
+    return el('section', { class: 'panel icon-panel' },
+      el('div', { class: 'panel-head' }, el('h3', {}, '3. Icon')),
+      el('div', { class: 'icon-tiles' },
+        button(FOLLOW_THEME, 'Same as the theme', iconColors(theme), 'Same as the theme'),
+        ICONS.map((i) => button(i.id, `${i.label} icon`, i.colors))));
+  }
+
   function partRow(part, hard) {
     const own = theme.parts[part.id];
     const open = ui.part === part.id;
@@ -199,7 +226,7 @@ export function renderTheme(root, ctx) {
 
   function partsPanel(hard) {
     return el('section', { class: 'panel' },
-      el('div', { class: 'panel-head' }, el('h3', {}, '3. Colours of each part')),
+      el('div', { class: 'panel-head' }, el('h3', {}, '4. Colours of each part')),
       el('div', { class: 'parts' }, PARTS.map((part) => partRow(part, hard))));
   }
 
@@ -277,6 +304,7 @@ export function renderTheme(root, ctx) {
     page.replaceChildren(
       head(saved),
       el('div', { class: 'theme-top' }, glassPanel(), themesPanel(saved)),
+      iconPanel(),
       el('div', { class: 'theme-main' }, partsPanel(hard), previewPanel(hard)),
     );
     if (at) page.querySelector(`[data-k="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });

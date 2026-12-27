@@ -255,4 +255,5 @@ export const DEFAULT_SETTINGS = {
   // How the app looks, and the looks saved under a name. See theme.js.
   theme: DEFAULT_THEME,
   savedThemes: [],
+  icon: 'theme', // or the id of a ready theme (theme.js)
 };

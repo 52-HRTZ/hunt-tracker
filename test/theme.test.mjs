@@ -4,13 +4,14 @@ import fs from 'node:fs';
 
 import {
   PARTS, PRESETS, GLASS_STYLES, DEFAULT_THEME, MAX_SAVED, presetTheme, presetOf, readTheme, readSavedThemes,
-  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead, sceneOf, toolbarColors, contrast,
+  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead, sceneOf, contrast,
+  ICONS, FOLLOW_THEME, readIcon, iconColors, iconVars, badgeColors,
 } from '../src/lib/theme.js';
 
 const css = fs.readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
 
 test('the stylesheet starts out as the default theme', () => {
-  for (const [name, value] of Object.entries(themeVars(DEFAULT_THEME))) {
+  for (const [name, value] of Object.entries({ ...themeVars(DEFAULT_THEME), ...iconVars(iconColors(DEFAULT_THEME)) })) {
     assert.ok(css.includes(`${name}: ${value};`), `${name}: ${value} is not in base.css`);
   }
 });
@@ -68,16 +69,26 @@ test('the night sky comes with its background, and never on a light page', () =>
   assert.equal(sceneOf(withColor(sky, 'background', 'bg', '#ffffff')), '');
 });
 
-test('the toolbar badge follows the theme and is always readable', () => {
+test('the icon and the toolbar badge follow the theme and stay readable', () => {
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const unreadable = withColor(withColor(DEFAULT_THEME, 'buttons', 'accent', '#ffffff'), 'cards', 'menu', '#ffffff');
   for (const theme of [...PRESETS.map((p) => presetTheme(p.id)), unreadable]) {
-    const { badge, icon } = toolbarColors(theme);
+    const badge = badgeColors(theme);
+    const icon = iconColors(theme);
     assert.ok(contrast(rgb(badge.back), rgb(badge.text)) >= 4.5, JSON.stringify(badge));
     assert.ok(contrast(rgb(icon.from), rgb(icon.ink)) >= 3 && contrast(rgb(icon.to), rgb(icon.ink)) >= 3, JSON.stringify(icon));
   }
-  assert.notDeepEqual(toolbarColors(presetTheme('neon')), toolbarColors(presetTheme('52hz')));
-  assert.deepEqual(toolbarColors(undefined), toolbarColors(DEFAULT_THEME));
+  assert.deepEqual(iconColors(undefined), iconColors(DEFAULT_THEME));
+});
+
+test('a chosen icon stays the same in every theme, and an odd one follows the theme', () => {
+  const neon = iconColors(presetTheme('neon'));
+  assert.deepEqual(iconColors(DEFAULT_THEME, 'neon'), neon);
+  assert.deepEqual(iconColors(presetTheme('neon'), FOLLOW_THEME), neon);
+  for (const odd of [undefined, null, '', 'toString', 7, {}]) assert.equal(readIcon(odd), FOLLOW_THEME);
+  const looks = ICONS.map((i) => JSON.stringify(i.colors));
+  assert.equal(new Set(looks).size, looks.length);
+  for (const p of PRESETS) assert.ok(looks.includes(JSON.stringify(iconColors(presetTheme(p.id)))), p.id);
 });
 
 test('levels turn a part up and down without inventing colour', () => {

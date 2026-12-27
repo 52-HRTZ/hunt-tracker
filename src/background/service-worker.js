@@ -40,7 +40,7 @@ async function refreshBadge() {
 
 async function paint() {
   try {
-    await paintToolbar((await getSettings()).theme);
+    await paintToolbar(await getSettings());
   } catch (err) {
     console.warn('[bug-hunt-tracker] could not read the theme', err);
   }

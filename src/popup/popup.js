@@ -559,7 +559,7 @@ async function boot() {
       getSettings(), repo.listPrograms(), store.getPrefs(),
     ]);
     state.settings = settings;
-    applyTheme(settings.theme);
+    applyTheme(settings.theme, settings.icon);
     state.programs = programs;
     setProgramAliases(programs);
     state.prefsProgramId = prefs.lastProgramId;

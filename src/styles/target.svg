@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000">
+<!-- The icon's target without its dot, used as a mask. src/lib/toolbar.js draws the same shape for Chrome's toolbar. -->
+<path stroke-width="2" d="M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14"/>
+<circle cx="8" cy="8" r="3.76" stroke-width="1.68"/>
+</svg>

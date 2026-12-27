@@ -390,25 +390,42 @@ function surfaces(theme, c, key) {
   return [...(ON_PAGE.has(key) ? pages : []), ...cards, ...tinted, over(rgbOf(c.menu), glass.float, base)];
 }
 
-/** What the toolbar icon and its running-time badge are painted with. */
-export function toolbarColors(raw) {
-  const theme = readTheme(raw);
+/* ------------------------------------------------------------------ icon -- */
+
+export const FOLLOW_THEME = 'theme';
+
+/** The stored choice of icon: a ready theme's id, or to follow the theme in use. */
+export const readIcon = (raw) => (Object.hasOwn(PRESET_BY_ID, raw ?? '') ? raw : FOLLOW_THEME);
+
+/** What the app's icon is painted with, on the toolbar and on the pages. */
+export function iconColors(raw, icon = FOLLOW_THEME) {
+  const theme = readIcon(icon) === FOLLOW_THEME ? readTheme(raw) : presetTheme(icon);
   const c = themeColors(theme);
   const vars = themeVars(theme);
   const vivid = theme.glass === 'vivid';
-  // The night sky has one warm colour, and here that is the running time.
-  const bright = sceneOf(theme) ? c.warn : c.accent;
   const ink = vivid ? vars['--on-fill'] : vars['--on-accent'];
-  const readable = contrast(rgbOf(bright), rgbOf(c.menu)) >= READABLE;
   return {
-    icon: {
-      from: vivid ? c.fill1 : c.accent,
-      to: vivid ? c.fill2 : hexOf(rgbOf(c.accent).map((v) => v * 0.78)),
-      ink,
-      dot: vivid && sceneOf(theme) ? c.warn : ink,
-    },
-    badge: { back: c.menu, text: readable ? bright : (isLight(c.menu) ? '#000000' : '#ffffff') },
+    from: vivid ? c.fill1 : c.accent,
+    to: vivid ? c.fill2 : hexOf(rgbOf(c.accent).map((v) => v * 0.78)),
+    ink,
+    // The night sky has one warm colour.
+    dot: vivid && sceneOf(theme) ? c.warn : ink,
   };
+}
+
+/** The icons to choose from. Themes that share their colours share an icon. */
+export const ICONS = PRESETS.map((p) => ({ id: p.id, label: p.label, colors: iconColors(presetTheme(p.id)) }))
+  .filter((icon, i, all) => all.findIndex((o) => JSON.stringify(o.colors) === JSON.stringify(icon.colors)) === i);
+
+export const iconVars = (colors) => Object.fromEntries(Object.entries(colors).map(([key, hex]) => [`--icon-${key}`, hex]));
+
+/** The running time on the toolbar. It follows the theme, whichever icon is chosen. */
+export function badgeColors(raw) {
+  const theme = readTheme(raw);
+  const c = themeColors(theme);
+  const bright = sceneOf(theme) ? c.warn : c.accent;
+  const readable = contrast(rgbOf(bright), rgbOf(c.menu)) >= READABLE;
+  return { back: c.menu, text: readable ? bright : (isLight(c.menu) ? '#000000' : '#ffffff') };
 }
 
 const worst = (rgb, all) => Math.min(...all.map((s) => contrast(rgb, s)));
@@ -450,9 +467,10 @@ function readableColor(theme, partId, key, need, all) {
 
 const PAINT_KEY = 'theme-paint'; // read by theme-boot.js
 
-export function applyTheme(raw, root = document.documentElement) {
+export function applyTheme(raw, icon) {
+  const root = document.documentElement;
   const theme = readTheme(raw);
-  const vars = themeVars(theme);
+  const vars = { ...themeVars(theme), ...iconVars(iconColors(theme, icon)) };
   const scene = sceneOf(theme);
   root.dataset.glass = theme.glass;
   root.dataset.scene = scene;
@@ -460,7 +478,6 @@ export function applyTheme(raw, root = document.documentElement) {
   const scheme = isLight(vars['--bg']) ? 'light' : 'dark';
   root.style.colorScheme = scheme;
   root.dataset.scheme = scheme;
-  if (root !== document.documentElement) return;
   try {
     localStorage.setItem(PAINT_KEY, JSON.stringify({ glass: theme.glass, scene, scheme, vars }));
   } catch { /* only the first paint of the next page depends on it */ }

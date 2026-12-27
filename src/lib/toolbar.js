@@ -1,14 +1,15 @@
 /**
  * The extension's place on Chrome's toolbar: its icon and the colours of the
- * running-time badge, both painted from the theme. The PNGs in icons/ are this
+ * running-time badge, both painted from the theme or the chosen icon. The PNGs in icons/ are this
  * same drawing in the default theme; Chrome shows them until this has run.
  */
 
-import { toolbarColors } from './theme.js';
+import { iconColors, badgeColors } from './theme.js';
 
 const SIZES = [16, 32, 48]; // one toolbar icon on 1x, 2x and 3x screens
 
-/** A target on a coloured tile, so it stands out on a light and a dark toolbar. */
+/** A target on a coloured tile, so it stands out on a light and a dark toolbar.
+    The pages draw the same one with .app-icon (base.css). */
 export function drawIcon(ctx, size, { from, to, ink, dot }) {
   const at = (v) => v * size;
   const tile = ctx.createLinearGradient(0, 0, size, size);
@@ -40,12 +41,13 @@ export function drawIcon(ctx, size, { from, to, ink, dot }) {
 }
 
 /** Chrome forgets all of this when it closes, so the worker repaints on every start. */
-export async function paintToolbar(theme) {
+export async function paintToolbar({ theme, icon }) {
   try {
-    const { icon, badge } = toolbarColors(theme);
+    const colors = iconColors(theme, icon);
+    const badge = badgeColors(theme);
     const imageData = Object.fromEntries(SIZES.map((size) => {
       const ctx = new OffscreenCanvas(size, size).getContext('2d');
-      drawIcon(ctx, size, icon);
+      drawIcon(ctx, size, colors);
       return [size, ctx.getImageData(0, 0, size, size)];
     }));
     await Promise.all([

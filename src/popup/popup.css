@@ -44,7 +44,6 @@ html { overflow-x: hidden; }
   display: flex; align-items: center; gap: 7px;
   font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--text-dim);
 }
-.brand-mark { color: var(--accent); font-size: 13px; }
 
 main { padding: 12px 12px 4px; }
 
@@ -223,13 +222,13 @@ main { padding: 12px 12px 4px; }
 
 /* The "Hidden" label takes the room of the app's name; the mark stays. */
 .pop-head { white-space: nowrap; }
-.pop-head:has(.privacy-btn.is-on) .brand-mark + span { display: none; }
+.pop-head:has(.privacy-btn.is-on) .app-icon + span { display: none; }
 
 /* The 52_hz theme signs the popup in stars instead. */
-:root[data-scene='stars'] .brand::before {
+:root[data-scene='stars'] .brand::after {
   content: ''; width: 79px; height: 34px; margin: -6px 0; background: url('../styles/52hz-small.svg') left center / contain no-repeat;
 }
-:root[data-scene='stars'] .brand > span { display: none; }
+:root[data-scene='stars'] .app-icon + span { display: none; }
 
 /* The Vivid style gives each of today's numbers its colour. */
 :root[data-glass='vivid'] .tstat:nth-child(1) .tstat-v { color: color-mix(in srgb, var(--tint1) 50%, var(--text)); }

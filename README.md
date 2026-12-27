@@ -50,11 +50,12 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | See a day's sessions | Dashboard → Sessions |
 | Every breakdown | Analytics |
 | Hide everything, or only what you pick: amounts, names, hours, bug types, study topics, platforms (everything is hidden at each Chrome start by default) | the eye button and the ▾ next to it, in the popup too |
-| Change the look: glass style, ready themes, any single colour, themes saved under a name | Theme (the popup follows it) |
+| Change the look: glass style, ready themes, any single colour, themes saved under a name, the icon | Theme (the popup follows it) |
 | Settings, activities, backup and CSV | ⚙ at the top of every page |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a
-glance whether the clock is going. It and the icon take the colours of the theme.
+glance whether the clock is going. It takes the colours of the theme, and so does the icon unless another one is
+picked on the Theme page.
 
 ## What it records
 
@@ -68,7 +69,7 @@ code change, not a migration.
 | `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, topic, createdAt` |
 | `Finding` | `id, ref, title, type, programId, severity, status, bounty, currency, notes, url, createdAt, updatedAt, statusTimestamps, paidAt` |
 | `FindingHistory` | `id, findingId, timestamp, field, oldValue, newValue` |
-| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs, exchangeRates, theme, savedThemes` |
+| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs, exchangeRates, theme, savedThemes, icon` |
 
 `statusTimestamps` records the first time a finding entered each status. That
 single denormalised field is what makes time-to-report, time-to-triage,

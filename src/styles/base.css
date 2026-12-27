@@ -54,6 +54,10 @@
   --st-paid: #3ddc84;
   --money: #3ddc84;
   --warn: #ffd426;
+  --icon-from: #ff9f0a;
+  --icon-to: #c77c08;
+  --icon-ink: #140c04;
+  --icon-dot: #140c04;
 
   /* Worked out from the colours above, so a theme never has to set them. */
   --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
@@ -357,6 +361,16 @@ label, .field-label { display: block; font-size: 11px; text-transform: uppercase
 }
 .privacy-btn:hover:not(:disabled) { background: var(--bg-raised); color: var(--text); }
 .privacy-btn.is-on { color: var(--accent); background: var(--accent-soft); border-color: transparent; font-size: 12px; font-weight: 600; }
+
+/* ------------------------------------------------------------- app icon -- */
+
+/* The toolbar icon, as a picture on a page. */
+.app-icon {
+  position: relative; flex: 0 0 auto; display: inline-block; width: var(--icon-size, 20px); aspect-ratio: 1; border-radius: 24%;
+  background: linear-gradient(135deg, var(--icon-from), var(--icon-to));
+}
+.app-icon::before { content: ''; position: absolute; inset: 0; background: var(--icon-ink); mask: url('target.svg') center / 100%; -webkit-mask: url('target.svg') center / 100%; }
+.app-icon::after { content: ''; position: absolute; inset: 41%; border-radius: 50%; background: var(--icon-dot); }
 
 /* --------------------------------------------------------- vivid style -- */
 

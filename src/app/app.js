@@ -74,8 +74,8 @@ async function loadData() {
   state.active = state.data.active;
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
   syncPrivacy(state.data.prefs);
-  applyTheme(state.data.settings.theme);
-  paintToolbar(state.data.settings.theme);
+  applyTheme(state.data.settings.theme, state.data.settings.icon);
+  paintToolbar(state.data.settings);
   // Aliases are derived from creation order, so they stay the same across
   // screens and renders — a chart masked today matches one masked tomorrow.
   setProgramAliases(state.data.programs);
@@ -153,8 +153,8 @@ function render() {
     // For a change that is already on screen and needs no redraw.
     onSettingsSaved: (settings) => {
       state.data.settings = settings;
-      applyTheme(settings.theme);
-      paintToolbar(settings.theme);
+      applyTheme(settings.theme, settings.icon);
+      paintToolbar(settings);
     },
     onPeriodChange: async (period) => {
       state.period = period;

@@ -23,7 +23,6 @@
   border: 1px solid var(--line-soft); border-radius: var(--radius); box-shadow: var(--shine), var(--drop);
 }
 .app-brand { display: flex; align-items: center; gap: 8px; }
-.brand-mark { color: var(--accent); font-size: 15px; }
 .brand-name { font-size: 11px; font-weight: 700; letter-spacing: 0.13em; color: var(--text-dim); }
 
 .app-nav { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -660,6 +659,16 @@
 .theme-own { position: relative; min-width: 0; }
 .theme-own .theme-tile strong { padding-right: 24px; }
 .theme-delete { position: absolute; right: 3px; bottom: 4px; padding: 2px 6px; font-size: 11px; }
+
+.icon-panel { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+.icon-panel .panel-head { margin: 0; }
+.icon-tiles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.icon-tile {
+  display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px; font-size: 12.5px; background: transparent;
+  --icon-size: 28px;
+}
+.icon-tile:has(span + span) { padding-right: 12px; }
+.icon-tile.is-on, .icon-tile.is-on:hover:not(:disabled) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .theme-art {
   display: flex; flex-direction: column; gap: 5px; height: 62px; padding: 6px; margin-bottom: 6px; overflow: hidden;

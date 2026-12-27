@@ -81,8 +81,8 @@ export async function restoreBackup(payload) {
   const meta = [{ key: 'findingRefCounter', value: Math.max(maxRef, data.findingRefCounter | 0) }];
   if (data.settings) {
     // A file from before themes says nothing about them, so the look stays.
-    const { theme, savedThemes } = await db.getSettings();
-    meta.push({ key: 'settings', value: { ...DEFAULT_SETTINGS, theme, savedThemes, ...data.settings } });
+    const { theme, savedThemes, icon } = await db.getSettings();
+    meta.push({ key: 'settings', value: { ...DEFAULT_SETTINGS, theme, savedThemes, icon, ...data.settings } });
   }
 
   await db.replaceAll({

@@ -1772,6 +1772,27 @@ await check('theme: the toolbar badge changes with it', async () => {
   assert(await colors() === before, 'undo left the badge behind');
 });
 
+await check('theme: an icon can be chosen, and stays through a change of theme', async () => {
+  const shown = (p) => p.evaluate(() => getComputedStyle(document.querySelector('.app-icon')).backgroundImage);
+  const start = await shown(page);
+  await page.click('[data-k="icon-lagoon"]');
+  const lagoon = await shown(page);
+  assert(lagoon !== start && /11, 152, 134/.test(lagoon), lagoon);
+  await page.click('[data-k="glass-vivid"]');
+  assert(await shown(page) === lagoon, 'the theme changed the chosen icon');
+  await page.waitForTimeout(150);
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-icon');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  assert(await shown(pop) === lagoon, 'the popup has another icon');
+  await pop.close();
+  await page.click('[data-k="undo"]');
+  await page.click('[data-k="undo"]');
+  assert(await shown(page) === start && await page.getAttribute('[data-k="icon-theme"]', 'aria-pressed') === 'true', 'undo did not bring the icon back');
+  await page.waitForTimeout(150);
+});
+
 await check('theme: the popup wears it from its first paint', async () => {
   // Without the page's own script, only the boot copy can have painted this.
   const first = await session.ctx.newPage();
@@ -1828,7 +1849,7 @@ await check('theme: 52_hz puts the name in the sky, and gives way where there is
   watch(pop, 'popup-52hz');
   await pop.goto(popupUrl());
   await pop.waitForSelector('#view-idle:not([hidden])');
-  const signed = await pop.evaluate(() => [getComputedStyle(document.querySelector('.brand'), '::before').backgroundImage,
+  const signed = await pop.evaluate(() => [getComputedStyle(document.querySelector('.brand'), '::after').backgroundImage,
     getComputedStyle(document.documentElement).backgroundImage, document.documentElement.scrollWidth <= innerWidth]);
   assert(/52hz-small/.test(signed[0]) && /stars\.svg/.test(signed[1]) && signed[2], signed.join());
   await pop.close();
