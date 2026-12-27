@@ -1738,6 +1738,8 @@ await check('theme: a glass style, a ready theme and a mix all show at once and 
   assert(await page.evaluate(() => document.documentElement.dataset.glass) === 'liquid', 'glass style not applied');
   await page.click('[data-k="preset-ocean"]');
   assert(await cssVar(page, '--accent') === '#5ec2ff', 'ready theme not applied');
+  const preview = await page.textContent('.theme-preview');
+  assert(!/[1-9]/.test(preview), `the preview shows numbers that look like real data: ${preview}`);
   await page.click('[data-k="part-charts"]');
   await page.selectOption('[data-k="part-charts-from"]', 'sunset');
   await setInput('[data-k="color-study"]', '#12e0a0');

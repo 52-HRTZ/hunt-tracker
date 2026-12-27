@@ -203,12 +203,15 @@ export function renderTheme(root, ctx) {
       el('div', { class: 'parts' }, PARTS.map((part) => partRow(part, hard))));
   }
 
-  /** Sample data, so every themed colour can be seen without leaving the page. */
+  /** Every themed colour in one place. The amounts are zero and the shapes carry
+      no numbers, so none of it can be taken for recorded work. */
   function previewPanel(hard) {
     const fixable = hard.filter((h) => h.fix);
-    const hours = [2, 3.5, 1, 0, 4, 5, 2.5, 3, 0, 4.5, 6, 3.5];
+    const bars = columnChart([2, 3.5, 1, 0, 4, 5, 2.5, 3, 0, 4.5, 6, 3.5].map((value, i) => ({ value, label: '', highlight: i === 10 })));
+    bars.querySelectorAll('.chart-scale, .chart-axis, title').forEach((n) => n.remove());
+    bars.querySelector('svg').setAttribute('aria-label', 'Example bars');
     return el('section', { class: 'panel theme-preview' },
-      el('div', { class: 'panel-head' }, el('h3', {}, 'Preview'), el('span', { class: 'dim' }, 'Sample data')),
+      el('div', { class: 'panel-head' }, el('h3', {}, 'Preview'), el('span', { class: 'dim' }, 'Colours only, not your data')),
       hard.length ? el('div', { class: 'theme-warning' },
         el('span', {}, `${hard.length} colour${hard.length === 1 ? ' is' : 's are'} hard to read on this background.`),
         fixable.length ? el('button', {
@@ -216,11 +219,11 @@ export function renderTheme(root, ctx) {
           onClick: () => change(fixable.reduce((t, h) => withColor(t, h.part, h.key, h.fix), theme)),
         }, 'Fix all') : el('span', { class: 'dim' }, 'Try a darker or lighter background.')) : null,
       el('div', { class: 'stat-grid' },
-        statTile('Focused time', durationText(86.2 * 3600000), { sub: el('span', {}, el('span', { class: 'delta-down' }, '▼ 2%'), ' vs last month') }),
-        statTile('Paid bounty', money(1500), { tone: 'money', sub: el('span', { class: 'streak-badge' }, '7 day streak') })),
-      columnChart(hours.map((value, i) => ({ value, label: `Day ${i + 1}`, highlight: i === 10 })), { format: (v) => `${v}h` }),
+        statTile('Focused time', durationText(0), { sub: el('span', { class: 'delta-down' }, '▼ Missed') }),
+        statTile('Paid bounty', money(0, settings.defaultCurrency), { tone: 'money', sub: el('span', { class: 'streak-badge' }, 'Streak') })),
+      bars,
       el('div', { class: 'preview-row' },
-        ring(0.71, 'var(--chart)', '71%'), ring(1, 'var(--go-hi)', '✓'),
+        ring(0.71, 'var(--chart)', ''), ring(1, 'var(--go-hi)', '✓'),
         el('div', { class: 'preview-maps' },
           ['', 'map-study'].map((kind) => el('div', { class: `map-legend ${kind}` },
             [1, 2, 3, 4, 2, 0, 3, 4].map((n) => el('span', { class: `map-day${n ? ` level-${n}` : ''}` })),
