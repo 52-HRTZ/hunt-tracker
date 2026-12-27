@@ -225,6 +225,12 @@ main { padding: 12px 12px 4px; }
 .pop-head { white-space: nowrap; }
 .pop-head:has(.privacy-btn.is-on) .brand-mark + span { display: none; }
 
+/* The 52_hz theme signs the popup in stars instead. */
+:root[data-scene='stars'] .brand::before {
+  content: ''; width: 79px; height: 34px; margin: -6px 0; background: url('../styles/52hz-small.svg') left center / contain no-repeat;
+}
+:root[data-scene='stars'] .brand > span { display: none; }
+
 /* The Vivid style gives each of today's numbers its colour. */
 :root[data-glass='vivid'] .tstat:nth-child(1) .tstat-v { color: color-mix(in srgb, var(--tint1) 50%, var(--text)); }
 :root[data-glass='vivid'] .tstat:nth-child(2) .tstat-v { color: color-mix(in srgb, var(--tint3) 50%, var(--text)); }

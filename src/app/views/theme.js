@@ -14,7 +14,7 @@ import { FINDING_STATUSES, SEVERITIES, newId } from '../../lib/models.js';
 import {
   GLASS_STYLES, PARTS, PRESETS, PRESET_BY_ID, MIDDLE,
   readTheme, readSavedThemes, saveThemeAs, presetTheme, presetOf, sameTheme, colorsOf,
-  pickedColor, withColor, withPart, themeVars, themeColors, hardToRead, applyTheme,
+  pickedColor, withColor, withPart, themeVars, themeColors, hardToRead, applyTheme, sceneOf,
 } from '../../lib/theme.js';
 
 const UNDO_STEPS = 40;
@@ -84,7 +84,7 @@ export function renderTheme(root, ctx) {
   /** A small picture of a theme, painted with that theme's own colours. */
   function picture(of) {
     const vars = themeVars(of);
-    return el('span', { class: 'theme-art', dataset: { glass: of.glass }, style: vars, 'aria-hidden': 'true' },
+    return el('span', { class: 'theme-art', dataset: { glass: of.glass, scene: sceneOf(of) }, style: vars, 'aria-hidden': 'true' },
       el('span', { class: 'art-bar' }, el('i', { class: 'art-dot' })),
       el('span', { class: 'art-card' },
         [9, 15, 6, 12].map((h) => el('i', { class: 'art-col', style: { height: `${h}px` } })),

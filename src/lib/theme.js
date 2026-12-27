@@ -76,7 +76,10 @@ const BASE = {
   fill1: '#e0620d', fill2: '#d93a78', chart2: '#ff6a3d', chart3: '#f0338f',
 };
 
-/** The ready themes of each glass style. The first of a style is its own look. */
+/**
+ * The ready themes of each glass style. The first of a style is its own look.
+ * A `scene` is a picture that comes with the theme's background (base.css).
+ */
 export const PRESETS = [
   { id: 'classic', label: 'Classic', glass: 'soft', colors: {
     bg: '#0b1017', glow1: '#2b4a72', glow2: '#5b3a22', card: '#141d28', menu: '#17212d', field: '#0a0f16',
@@ -149,6 +152,14 @@ export const PRESETS = [
     accent: '#cdbfff', go: '#12a05c', stop: '#e0284f', info: '#8fc0ff', fill1: '#7a4dff', fill2: '#2f7ff0',
     chart: '#ff74b4', chart2: '#8f6bff', chart3: '#4f9dff', study: '#ffbe5c', good: '#45dc98', bad: '#ffa0b1',
     text: '#f3f4ff', textDim: '#ccd0ec', textMute: '#c0c5e4', money: '#58e6a8', warn: '#ffcf66',
+  } },
+  // Named after the lonely whale: all of it is cool and quiet, and `warn` is the one warm colour.
+  { id: '52hz', label: '52_hz', glass: 'vivid', scene: 'stars', colors: {
+    bg: '#10123a', glow1: '#4a48b0', glow2: '#7450b4', card: '#10122f', menu: '#20224f', field: '#0a0b20',
+    tint1: '#9aa6ff', tint2: '#7fe0c8', tint3: '#8fc4ff', tint4: '#e2b0ff',
+    accent: '#c9d0ff', go: '#5b5fe0', stop: '#d8456e', info: '#a9ccff', fill1: '#5b5fe0', fill2: '#9256d0',
+    chart: '#e6e9ff', chart2: '#9aa6ff', chart3: '#6a55c8', study: '#8fe0e8', good: '#8ff0cf', bad: '#ffb0c0',
+    text: '#f7f7ff', textDim: '#d8dbf5', textMute: '#cdd1f0', money: '#9ff2d2', warn: '#ffc98a',
   } },
 ].map((p) => ({ ...p, colors: { ...BASE, ...p.colors } }));
 
@@ -347,6 +358,10 @@ export function themeVars(theme) {
   return vars;
 }
 
+/** The picture behind the page, or ''. It is drawn in white, so never on a light page. */
+export const sceneOf = (theme) => (isLight(pickedColor(theme, 'background', 'bg'))
+  ? '' : PRESET_BY_ID[theme.parts.background.from].scene ?? '');
+
 /* ----------------------------------------------------------- readability -- */
 
 // 4.5 is the usual minimum for small text.
@@ -417,13 +432,15 @@ const PAINT_KEY = 'theme-paint'; // read by theme-boot.js
 export function applyTheme(raw, root = document.documentElement) {
   const theme = readTheme(raw);
   const vars = themeVars(theme);
+  const scene = sceneOf(theme);
   root.dataset.glass = theme.glass;
+  root.dataset.scene = scene;
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   const scheme = isLight(vars['--bg']) ? 'light' : 'dark';
   root.style.colorScheme = scheme;
   root.dataset.scheme = scheme;
   if (root !== document.documentElement) return;
   try {
-    localStorage.setItem(PAINT_KEY, JSON.stringify({ glass: theme.glass, scheme, vars }));
+    localStorage.setItem(PAINT_KEY, JSON.stringify({ glass: theme.glass, scene, scheme, vars }));
   } catch { /* only the first paint of the next page depends on it */ }
 }

@@ -119,6 +119,24 @@ html {
     var(--bg);
   background-attachment: fixed;
 }
+/* The night sky of the 52_hz theme, with one warm star beside the page. It
+   outranks the popup's own background too. */
+:root:root:root[data-scene='stars'] {
+  --lone-star: none;
+  background:
+    var(--lone-star),
+    url('stars.svg'),
+    linear-gradient(122deg, transparent 30%, var(--glow-1) 48%, transparent 66%),
+    linear-gradient(200deg, transparent 38%, var(--glow-2)),
+    var(--bg);
+  background-attachment: fixed;
+}
+@media (min-width: 1290px) {
+  :root:root:root[data-scene='stars'] {
+    --lone-star: radial-gradient(circle at calc(50% + 626px) 150px,
+      #fff1dc 1.6px, color-mix(in srgb, var(--warn) 45%, transparent) 2.6px, color-mix(in srgb, var(--warn) 14%, transparent) 7px, transparent 17px);
+  }
+}
 
 body {
   margin: 0;

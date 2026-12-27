@@ -764,6 +764,23 @@ input[type="range"] { flex: 1; width: auto; min-width: 60px; height: 20px; paddi
 :root[data-glass='vivid'] .map-day.level-4:not(.map-study *, :disabled) { background: var(--chart); }
 :root[data-glass='vivid'] .program-weeks .has-time { background: linear-gradient(var(--chart), var(--chart2)); }
 
+:root[data-scene='stars'] .chart-svg rect[fill='var(--chart)'][opacity='1'] {
+  fill: var(--warn); filter: drop-shadow(0 0 8px color-mix(in srgb, var(--warn) 70%, transparent));
+}
+
+/* The name in the sky, between a page's title and its controls. It takes only
+   what they leave, and not even the row's gap (16px), so it never moves them. */
+:root[data-scene='stars'] .view-head::after {
+  content: ''; order: 1; flex: 1 1 0; min-width: 0; height: 60px; margin: -10px 0 -4px -16px;
+  /* Not drawn at all under 100px, where nobody could read it. */
+  background: url('../styles/52hz.svg') center / clamp(0px, (100% - 100px) * 1000, min(158px, 100%)) auto no-repeat;
+}
+:root[data-scene='stars'] .view-head > :last-child { order: 2; }
+.theme-art[data-scene='stars'] {
+  background: url('../styles/stars.svg') -60px -40px,
+    linear-gradient(122deg, transparent 20%, var(--glow-1) 55%, transparent 85%), var(--bg);
+}
+
 .theme-art[data-glass='vivid'] .art-col { background: linear-gradient(var(--chart), var(--chart2), var(--chart3)); }
 .theme-art[data-glass='vivid'] .art-dot { background: linear-gradient(90deg, var(--fill1), var(--fill2)); }
 .theme-art[data-glass='vivid'] .art-bar { border-radius: 6px; }

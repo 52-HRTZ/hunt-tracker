@@ -1794,6 +1794,41 @@ await check('theme: Vivid paints with gradients, and its light theme is light ev
   assert(await page.evaluate(() => document.documentElement.dataset.scheme) === 'dark', 'still light');
 });
 
+await check('theme: 52_hz puts the name in the sky, and gives way where there is no room', async () => {
+  await page.click('[data-k="preset-52hz"]');
+  const name = () => page.evaluate(() => {
+    const head = document.querySelector('.view-head');
+    const style = getComputedStyle(head, '::after');
+    const at = () => { const c = head.lastElementChild.getBoundingClientRect(); return `${c.left},${c.top}`; };
+    const withName = at();
+    document.documentElement.dataset.scene = '';
+    const without = at();
+    document.documentElement.dataset.scene = 'stars';
+    return { width: parseFloat(style.width), image: style.backgroundImage, withName, without };
+  });
+  const wide = await name();
+  assert(wide.withName === wide.without && wide.width > 100 && /52hz\.svg/.test(wide.image), JSON.stringify(wide));
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-52hz');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  const signed = await pop.evaluate(() => [getComputedStyle(document.querySelector('.brand'), '::before').backgroundImage,
+    getComputedStyle(document.documentElement).backgroundImage, document.documentElement.scrollWidth <= innerWidth]);
+  assert(/52hz-small/.test(signed[0]) && /stars\.svg/.test(signed[1]) && signed[2], signed.join());
+  await pop.close();
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.evaluate(() => { location.hash = '#findings'; });
+  await page.waitForSelector('.view-head h2:text("Findings")');
+  const tight = await name();
+  assert(tight.withName === tight.without, `the name pushed the controls: ${JSON.stringify(tight)}`);
+  await page.setViewportSize(size);
+  await page.evaluate(() => { location.hash = '#theme'; });
+  await page.waitForSelector('.theme-page');
+  await page.click('[data-k="preset-neon"]');
+  assert(/none|normal/.test(await page.evaluate(() => getComputedStyle(document.querySelector('.view-head'), '::after').content)), 'the name stayed behind');
+});
+
 await check('theme: a hard to read colour is flagged and one click fixes it', async () => {
   await page.click('[data-k="part-money"]');
   await setInput('[data-k="color-money"]', '#0a4a28');

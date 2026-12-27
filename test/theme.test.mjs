@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 import {
   PARTS, PRESETS, GLASS_STYLES, DEFAULT_THEME, MAX_SAVED, presetTheme, presetOf, readTheme, readSavedThemes,
-  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead,
+  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead, sceneOf,
 } from '../src/lib/theme.js';
 
 const css = fs.readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
@@ -17,7 +17,7 @@ test('the stylesheet starts out as the default theme', () => {
 
 test('the ready themes are complete and readable', () => {
   const perStyle = GLASS_STYLES.map((s) => PRESETS.filter((p) => p.glass === s.id).length);
-  assert.deepEqual(perStyle, [3, 3, 3, 5]);
+  assert.deepEqual(perStyle, [3, 3, 3, 6]);
   for (const preset of PRESETS) {
     for (const part of PARTS) for (const [key] of part.colors) assert.match(preset.colors[key], /^#[0-9a-f]{6}$/, `${preset.id} ${key}`);
     assert.deepEqual(hardToRead(presetTheme(preset.id)), [], preset.id);
@@ -57,6 +57,15 @@ test('gradient colours are only offered, and only checked, in the Vivid style', 
   const hidden = withColor(DEFAULT_THEME, 'charts', 'chart2', '#1b1d21');
   assert.deepEqual(hardToRead(hidden), []);
   assert.ok(hardToRead({ ...hidden, glass: 'vivid' }).some((h) => h.key === 'chart2'));
+});
+
+test('the night sky comes with its background, and never on a light page', () => {
+  const sky = presetTheme('52hz');
+  assert.equal(sceneOf(sky), 'stars');
+  assert.equal(sceneOf(DEFAULT_THEME), '');
+  assert.equal(sceneOf(withPart(DEFAULT_THEME, 'background', { from: '52hz' })), 'stars');
+  assert.equal(sceneOf(withPart(sky, 'background', { from: 'neon' })), '');
+  assert.equal(sceneOf(withColor(sky, 'background', 'bg', '#ffffff')), '');
 });
 
 test('levels turn a part up and down without inventing colour', () => {
