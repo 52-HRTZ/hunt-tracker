@@ -12,15 +12,13 @@ import {
   periodRange, previousRange, formatDuration, formatDayLong, formatMonthLong,
 } from '../../lib/time.js';
 import { STUDY_ACTIVITY, monthKeyOf } from '../../lib/models.js';
-import { timerBar, sessionList, addSessionButton, renderSessionDialog } from './sessions.js';
+import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
 import { goalCard, openNewGoal, renderGoalDialog } from './goals.js';
 import {
   activityMap, factGrid, lastYearRange, yearButtons, yearCaption, WEEKDAYS,
 } from './year.js';
 
-const ui = { year: null };
-
-const MAX_ROWS = 20;
+const ui = { year: null, day: null };
 
 export function renderStudy(root, ctx) {
   const { sessions, settings, goals } = ctx;
@@ -61,7 +59,13 @@ export function renderStudy(root, ctx) {
     ['Longest session', review.longestSession && [formatDuration(review.longestSession.durationMs), formatDayLong(review.longestSession.date)]],
   ].filter(([, fact]) => fact);
 
-  const latest = [...review.sessions].sort((a, b) => b.startTime - a.startTime);
+  // The map is the index: it picks one day, and only that day is listed. Start
+  // on the latest study day so the list is never empty without a reason.
+  const day = review.sessions.some((s) => s.date === ui.day)
+    ? ui.day : (review.sessions.map((s) => s.date).sort().at(-1) ?? null);
+  const daySessions = review.sessions.filter((s) => s.date === day).sort((a, b) => a.startTime - b.startTime);
+  const dayMs = daySessions.reduce((sum, s) => sum + s.durationMs, 0);
+
   const nothing = () => el('div', { class: 'empty empty-compact' }, 'No study time in this year');
 
   root.append(...[
@@ -86,7 +90,17 @@ export function renderStudy(root, ctx) {
       isCurrent ? goalButton('+ Monthly goal', month) : null,
       year >= thisYear ? goalButton('+ Yearly goal', String(year)) : null,
     ]),
-    sectionCard('Study Map', activityMap(year, study, ctx, { tone: 'study' })),
+    sectionCard('Study Map',
+      el('div', {},
+        activityMap(year, study, ctx, {
+          tone: 'study', selected: day, onPick: (key) => { ui.day = key; ctx.rerender(); },
+        }),
+        day ? el('div', { class: 'map-detail' },
+          el('div', { class: 'map-detail-head' },
+            el('strong', {}, formatDayLong(day)),
+            el('span', { class: 'dim' }, ` · ${formatDuration(dayMs)} · pick another day on the map`)),
+          sessionCards(ctx, daySessions)) : null),
+      addSessionButton(ctx, '+ Add study time', { activity: STUDY_ACTIVITY })),
     sectionCard('Study in Review', facts.length ? factGrid(facts) : nothing()),
     el('div', { class: 'grid-2' },
       sectionCard('Time by Topic', review.topics.length
@@ -97,13 +111,6 @@ export function renderStudy(root, ctx) {
         review.months.map((m) => [formatMonthLong(m.key), formatDuration(m.focusedMs), num(m.sessions)]),
         { emptyText: 'No study time in this year' },
       ))),
-    sectionCard('Study Sessions',
-      el('div', {},
-        sessionList(ctx, latest.slice(0, MAX_ROWS), { showDate: true, emptyText: 'No study sessions in this year' }),
-        latest.length > MAX_ROWS
-          ? el('div', { class: 'dim hint' }, `Showing the latest ${MAX_ROWS} of ${latest.length}. Pick a day on the map to see the rest.`)
-          : null),
-      addSessionButton(ctx, '+ Add study time', { activity: STUDY_ACTIVITY })),
   ].filter(Boolean));
 
   renderSessionDialog(root, ctx);

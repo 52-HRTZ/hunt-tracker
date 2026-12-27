@@ -1257,14 +1257,20 @@ await check('a session can be added by hand, edited, and moves with its date', a
   await page.waitForSelector('.modal', { state: 'detached' });
   await page.goto(appUrl(`#day/${day}`));
   await page.waitForTimeout(300);
-  const row = page.locator('.session-row', { hasText: '23:30 → 00:45' });
+  const row = page.locator('.session-card', { hasText: '23:30 → 00:45' });
   assert(/1h 15m/.test(await row.textContent()), 'a session past midnight should be 1h 15m');
 
-  await row.locator('button:text("Edit")').click();
+  await row.click();
   await page.fill('.modal input[type=time] >> nth=1', '23:50');
   await page.click('button:text("Save session")');
   await page.waitForSelector('.modal', { state: 'detached' });
-  assert(/20m/.test(await page.locator('.session-row', { hasText: '23:30 → 23:50' }).textContent()), 'edit not applied');
+  assert(/20m/.test(await page.locator('.session-card', { hasText: '23:30 → 23:50' }).textContent()), 'edit not applied');
+
+  await page.locator('.session-card', { hasText: '23:30 → 23:50' }).click();
+  page.once('dialog', (d) => d.accept());
+  await page.click('.modal-foot button:text("Delete")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(await page.locator('.session-card', { hasText: '23:30 → 23:50' }).count() === 0, 'delete not applied');
 });
 
 await check('a session cannot end in the future', async () => {
@@ -1302,6 +1308,10 @@ await check('Study times a topic and leaves the hunting picks alone', async () =
   const topics = await page.textContent('.panel:has(h3:text("Time by Topic"))');
   assert(/OAuth flows\s*25m/.test(topics), `topic time missing: ${topics}`);
   assert(await page.$$eval('.map-study .map-grid button', (ns) => ns.length) > 0, 'the study map should mark the day');
+  await page.click('.map-study .map-grid button >> nth=0');
+  await page.waitForTimeout(200);
+  assert(/study/.test(page.url()), 'picking a day must stay on Study');
+  assert(await page.locator('.map-detail .session-card').count() > 0, 'the picked day should list its sessions');
   const after = await page.evaluate(async () => (await (await import('./../lib/store.js')).getPrefs()).lastActivity);
   assert(after === before, `the popup would now default to ${after}`);
 });

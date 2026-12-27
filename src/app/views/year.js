@@ -126,14 +126,17 @@ export function renderYear(root, ctx) {
 
 /**
  * Every day of the year as a square, darker to brighter with hours logged.
- * Picking a day opens its sessions on the Dashboard.
+ * Picking a day opens its sessions on the Dashboard unless `onPick` says otherwise.
  */
-export function activityMap(year, sessions, ctx, { tone = '' } = {}) {
-  const { weekStartsOn } = ctx.settings;
-  const onPick = (key) => {
+export function activityMap(year, sessions, ctx, {
+  tone = '',
+  selected = null,
+  onPick = (key) => {
     ctx.onDayChange(key);
     location.hash = `day/${key}`;
-  };
+  },
+} = {}) {
+  const { weekStartsOn } = ctx.settings;
   const days = dailySeries(sessions, [], `${year}-01-01`, `${year}-12-31`);
   const today = dateKey();
   const LIMITS = [1, 2, 4]; // hours
@@ -152,7 +155,7 @@ export function activityMap(year, sessions, ctx, { tone = '' } = {}) {
     const style = { gridColumn: String(column), gridRow: String((slot % 7) + 2) };
     // Only days with something to open are buttons, so Tab skips the rest.
     return d.focusedMs
-      ? el('button', { class: `map-day level-${level(d.focusedMs)}`, title: text, 'aria-label': text, style, onClick: () => onPick(d.key) })
+      ? el('button', { class: `map-day level-${level(d.focusedMs)}${d.key === selected ? ' is-selected' : ''}`, title: text, 'aria-label': text, style, onClick: () => onPick(d.key) })
       : el('span', { class: `map-day${d.key > today ? ' is-future' : ''}`, title: text, style });
   });
 

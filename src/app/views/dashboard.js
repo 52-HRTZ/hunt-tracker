@@ -4,7 +4,7 @@
  */
 
 import {
-  el, statTile, sectionCard, barList, columnChart, money, num, programLabel,
+  el, statTile, sectionCard, columnChart, money, num, programLabel,
   findingTitle, periodBar, deltaBadge, currencyNote, isPrivate,
 } from '../ui.js';
 import {
@@ -15,7 +15,7 @@ import {
   formatMonthLong, dateKey, addDays, hoursOf,
 } from '../../lib/time.js';
 import { monthKeyOf } from '../../lib/models.js';
-import { timerBar, sessionList, addSessionButton, renderSessionDialog } from './sessions.js';
+import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
 import { goalCard, renderGoalDialog } from './goals.js';
 
 export function renderDashboard(root, ctx) {
@@ -106,19 +106,13 @@ function dayPanels(ctx) {
   return el('section', { class: 'panel day-panel' },
     el('div', { class: 'panel-head' }, el('h3', {}, 'Sessions'), nav),
     el('div', { class: 'dim day-facts' }, facts.flatMap((f, i) => [i ? ' · ' : null, f])),
-    el('div', { class: 'grid-2' },
-      sessionList(ctx, report.sessionList, { emptyText: 'No sessions recorded on this day' }),
-      el('div', { class: 'stack' },
-        barList(report.activities.filter((a) => a.value > 0), {
-          format: (v) => formatDuration(v),
-          emptyText: 'No activity on this day',
-        }),
-        report.findingList.length
-          ? el('div', {},
-            el('div', { class: 'stat-label' }, 'Findings created'),
-            report.findingList.map((f) => el('div', { class: 'day-finding truncate' },
-              el('span', { class: 'mono dim' }, `#${f.ref} `),
-              findingTitle(f),
-              el('span', { class: 'dim' }, ` · ${programLabel(f.programId, programs.find((p) => p.id === f.programId)?.name)}`))))
-          : null)));
+    sessionCards(ctx, report.sessionList, { emptyText: 'No sessions recorded on this day' }),
+    report.findingList.length
+      ? el('div', { class: 'day-findings' },
+        el('div', { class: 'stat-label' }, 'Findings created'),
+        report.findingList.map((f) => el('div', { class: 'day-finding truncate' },
+          el('span', { class: 'mono dim' }, `#${f.ref} `),
+          findingTitle(f),
+          el('span', { class: 'dim' }, ` · ${programLabel(f.programId, programs.find((p) => p.id === f.programId)?.name)}`))))
+      : null);
 }

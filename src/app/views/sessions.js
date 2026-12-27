@@ -1,5 +1,5 @@
 /**
- * Sessions — the timer bar, the session list and the session editor.
+ * Sessions — the timer bar, the session cards and the session editor.
  *
  * Shared by the Dashboard and the Study view, so starting, correcting and
  * adding time by hand work the same way in both.
@@ -11,7 +11,7 @@ import {
 import { STUDY_ACTIVITY } from '../../lib/models.js';
 import { knownTopics } from '../../lib/analytics.js';
 import {
-  formatDuration, formatTimeOfDay, formatClock, formatDayShort, formatDayLong, dateKey, sessionTimes,
+  formatDuration, formatTimeOfDay, formatClock, dateKey, sessionTimes,
 } from '../../lib/time.js';
 import * as repo from '../../lib/repo.js';
 import * as store from '../../lib/store.js';
@@ -148,7 +148,7 @@ function runningBar(ctx) {
     stop);
 }
 
-/* ---------------------------------------------------------------- list -- */
+/* --------------------------------------------------------------- cards -- */
 
 export function addSessionButton(ctx, label, preset = {}) {
   return el('button', {
@@ -157,43 +157,31 @@ export function addSessionButton(ctx, label, preset = {}) {
   }, label);
 }
 
-/** Rows of sessions. `showDate` is for lists that span more than one day. */
-export function sessionList(ctx, sessions, { showDate = false, emptyText = 'No sessions recorded' } = {}) {
-  if (!sessions.length) return el('div', { class: 'empty' }, emptyText);
-
-  async function remove(session) {
-    if (!confirm(`Delete the ${formatTimeOfDay(session.startTime)} session (${formatDuration(session.durationMs)})?`)) return;
-    try {
-      await repo.deleteSession(session.id);
-      toast('Session deleted');
-      await ctx.reload();
-    } catch (err) {
-      reportError(err, 'deleting session');
-    }
-  }
-
-  return el('div', { class: 'session-list' },
-    sessions.map((s) => el('div', { class: `session-row${showDate ? ' has-date' : ''}` },
-      showDate ? el('div', { class: 'dim nowrap', title: formatDayLong(s.date) }, formatDayShort(s.date)) : null,
-      el('div', { class: 'session-time mono' },
-        `${formatTimeOfDay(s.startTime)} → ${formatTimeOfDay(s.endTime)}`),
-      el('div', { class: 'session-meta truncate' },
-        el('span', { class: 'session-activity' }, activityLabelOf(ctx, s.activity)),
-        s.topic ? [el('span', { class: 'sep' }, '·'), s.topic] : null,
-        s.programId || s.activity !== STUDY_ACTIVITY
-          ? [el('span', { class: 'sep' }, '·'), programNameOf(ctx, s.programId)] : null,
-        s.note ? el('span', { class: 'dim' }, ` — ${maskDetail(s.note)}`) : null),
-      el('div', { class: 'session-dur mono' }, formatDuration(s.durationMs)),
-      el('div', { class: 'session-acts' },
-        el('button', {
-          class: 'btn-ghost btn-sm',
-          title: 'Edit this session',
-          onClick: () => { ui.editingId = s.id; ui.creating = null; ctx.rerender(); },
-        }, 'Edit'),
-        el('button', {
-          class: 'btn-ghost btn-sm', title: 'Delete this session', 'aria-label': 'Delete this session',
-          onClick: () => remove(s),
-        }, '✕')))));
+/**
+ * One day's sessions as small cards. The whole card opens the editor, which is
+ * also where a session is deleted, so no row carries its own buttons.
+ */
+export function sessionCards(ctx, sessions, { emptyText = 'No sessions recorded' } = {}) {
+  if (!sessions.length) return el('div', { class: 'empty empty-compact' }, emptyText);
+  return el('div', { class: 'session-cards' }, sessions.map((s) => {
+    const activity = activityLabelOf(ctx, s.activity);
+    // The specific part leads: the target when hunting, the topic when studying.
+    const name = s.topic || (s.programId ? programNameOf(ctx, s.programId) : activity);
+    const detail = [
+      `${formatTimeOfDay(s.startTime)} → ${formatTimeOfDay(s.endTime)}`,
+      name === activity ? null : activity,
+      s.note ? maskDetail(s.note) : null,
+    ].filter(Boolean).join(' · ');
+    return el('button', {
+      class: 'session-card',
+      title: `${detail}\nClick to edit or delete`,
+      style: { borderLeftColor: ctx.settings.activities.find((a) => a.id === s.activity)?.color ?? 'var(--line)' },
+      onClick: () => { ui.editingId = s.id; ui.creating = null; ctx.rerender(); },
+    },
+      el('span', { class: 'session-name truncate' }, name),
+      el('span', { class: 'session-dur mono' }, formatDuration(s.durationMs)),
+      el('span', { class: 'session-detail dim truncate' }, detail));
+  }));
 }
 
 /* -------------------------------------------------------------- editor -- */
@@ -286,6 +274,19 @@ function renderEditor(session, ctx, preset = {}) {
     }
   }
 
+  async function remove() {
+    if (!confirm(`Delete the ${startValue} session (${formatDuration(session.durationMs)})?`)) return;
+    try {
+      await repo.deleteSession(session.id);
+      await draft.clear();
+      toast('Session deleted');
+      closeEditor();
+      await ctx.reload();
+    } catch (err) {
+      reportError(err, 'deleting session');
+    }
+  }
+
   return modal({
     title: isNew ? 'Add session' : 'Edit session',
     onClose: close,
@@ -296,11 +297,12 @@ function renderEditor(session, ctx, preset = {}) {
       el('div', { class: 'dim hint' }, 'An end time earlier than the start means the session ran past midnight.'),
       field('Note (optional)', note)),
     actions: [
+      isNew ? null : el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete'),
       el('span', { style: { flex: '1' } }),
       el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),
       el('button', { class: 'btn-sm', onClick: close }, 'Cancel'),
       el('button', { class: 'btn-primary btn-sm', onClick: save }, isNew ? 'Add session' : 'Save session'),
-    ],
+    ].filter(Boolean),
   });
 }
 

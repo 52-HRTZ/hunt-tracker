@@ -30,7 +30,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Action | Where |
 | --- | --- |
 | Start / stop a session | Popup (`Space` also toggles it), or the Dashboard |
-| Fix or add a session by hand | Dashboard → Sessions → Edit / + Add session |
+| Fix or add a session by hand | Dashboard → Sessions → click a session, or + Add session |
 | Track study time by topic | Study |
 | Yearly goals and the year in review | Year |
 | Add a program | Popup `+` next to the program picker, or Programs page |

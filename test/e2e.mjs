@@ -424,15 +424,15 @@ await check('the monthly rollup lists months', async () => {
 
 await check('an old #day link opens the session list on the dashboard', async () => {
   await app.goto(appUrl(session.id, '#day'));
-  await app.waitForSelector('.session-list, .empty');
+  await app.waitForSelector('.session-cards, .empty');
   const days = await app.$$eval('.day-picker option', (ns) => ns.map((n) => n.value));
   assert.ok(days.length > 5, 'expected several active days');
   // Pick a seeded day (not today) which is guaranteed to have sessions.
   await app.selectOption('.day-picker', days[1]);
   await app.waitForTimeout(150);
-  const rows = await app.$$eval('.session-row', (ns) => ns.length);
+  const rows = await app.$$eval('.session-card', (ns) => ns.length);
   assert.ok(rows > 0, 'expected sessions listed for a seeded day');
-  const text = await app.textContent('.session-list');
+  const text = await app.textContent('.session-cards');
   assert.match(text, /\d\d:\d\d → \d\d:\d\d/);
 });
 
@@ -442,7 +442,7 @@ await check('day totals equal the sum of that day\'s sessions', async () => {
     const h = /(\d+)h/.exec(s); const m = /(\d+)m/.exec(s);
     return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0);
   };
-  const rows = await app.$$eval('.session-row .session-dur', (ns) => ns.map((n) => n.textContent));
+  const rows = await app.$$eval('.session-card .session-dur', (ns) => ns.map((n) => n.textContent));
   const sum = rows.reduce((acc, r) => acc + parse(r), 0);
   assert.equal(parse(total), sum);
 });
