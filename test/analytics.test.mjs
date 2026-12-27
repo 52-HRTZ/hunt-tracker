@@ -21,10 +21,10 @@ function sept6Sessions() {
       programId,
     });
   return [
-    mk(10, 12, 11, 3, 'hunt', 'p_walmart'),
-    mk(11, 20, 12, 5, 'hunt', 'p_walmart'),
-    mk(13, 10, 14, 42, 'hunt', 'p_walmart'),
-    mk(16, 0, 16, 47, 'recon', 'p_walmart'),
+    mk(10, 12, 11, 3, 'hunt', 'p_northwind'),
+    mk(11, 20, 12, 5, 'hunt', 'p_northwind'),
+    mk(13, 10, 14, 42, 'hunt', 'p_northwind'),
+    mk(16, 0, 16, 47, 'recon', 'p_northwind'),
     mk(19, 20, 21, 5, 'study', null),
   ];
 }
@@ -204,11 +204,11 @@ test('program response time averages report -> triage per program', () => {
   });
   const rows = A.programResponse(
     [f('p1', 1, 3), f('p1', 1, 5), f('p2', 1, 2)],
-    [{ id: 'p1', name: 'Walmart' }, { id: 'p2', name: 'Shopify' }],
+    [{ id: 'p1', name: 'Northwind' }, { id: 'p2', name: 'Contoso' }],
   );
-  assert.equal(rows[0].label, 'Shopify');
+  assert.equal(rows[0].label, 'Contoso');
   assert.equal(rows[0].value, 1 * day);
-  assert.equal(rows[1].label, 'Walmart');
+  assert.equal(rows[1].label, 'Northwind');
   assert.equal(rows[1].value, 3 * day); // (2d + 4d) / 2
 });
 
@@ -217,14 +217,14 @@ test('program response time averages report -> triage per program', () => {
 test('program breakdown joins time, findings and bounty', () => {
   const sessions = sept6Sessions();
   const findings = [
-    makeFinding({ programId: 'p_walmart', status: 'paid', bounty: 500, paidAt: at(2026, 9, 13) }),
-    makeFinding({ programId: 'p_walmart', status: 'new' }),
+    makeFinding({ programId: 'p_northwind', status: 'paid', bounty: 500, paidAt: at(2026, 9, 13) }),
+    makeFinding({ programId: 'p_northwind', status: 'new' }),
   ];
-  const rows = A.byProgram(sessions, findings, [{ id: 'p_walmart', name: 'Walmart' }]);
-  const walmart = rows.find((r) => r.id === 'p_walmart');
-  assert.equal(T.formatDuration(walmart.value), '3h 55m'); // 51+45+92+47
-  assert.equal(walmart.findings, 2);
-  assert.equal(walmart.bounty, 500);
+  const rows = A.byProgram(sessions, findings, [{ id: 'p_northwind', name: 'Northwind' }]);
+  const northwind = rows.find((r) => r.id === 'p_northwind');
+  assert.equal(T.formatDuration(northwind.value), '3h 55m'); // 51+45+92+47
+  assert.equal(northwind.findings, 2);
+  assert.equal(northwind.bounty, 500);
   // The study session had no program and must still be represented.
   assert.ok(rows.find((r) => r.label === 'No program'));
 });
