@@ -522,9 +522,10 @@ export function quickPicks(combo, choices) {
 /**
  * A row of buttons in place of a dropdown with a few options. The select stays
  * as the hidden field that holds the value, so drafts and saving are unchanged.
- * Call sync() after setting the select from code.
+ * Call sync() after setting the select from code. With `clearable`, clicking the
+ * picked button again goes back to the select's empty option.
  */
-export function segmented(select, items) {
+export function segmented(select, items, { clearable = false, wrap = false } = {}) {
   select.hidden = true;
   const buttons = items.map((item) => el('button', {
     type: 'button',
@@ -532,7 +533,7 @@ export function segmented(select, items) {
     style: { '--tone': item.color },
     title: item.title ?? item.label,
     onClick: () => {
-      select.value = item.id;
+      select.value = clearable && select.value === item.id ? '' : item.id;
       select.dispatchEvent(new Event('change', { bubbles: true }));
       sync();
     },
@@ -543,7 +544,7 @@ export function segmented(select, items) {
     b.setAttribute('aria-pressed', String(on));
   });
   sync();
-  return { wrap: el('div', {}, select, el('div', { class: 'segments' }, buttons)), sync };
+  return { wrap: el('div', {}, select, el('div', { class: `segments${wrap ? ' segments-wrap' : ''}` }, buttons)), sync };
 }
 
 /* --------------------------------------------------------------- modal -- */

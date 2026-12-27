@@ -36,6 +36,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Add a program | Popup `+` next to the program picker, or Programs page |
 | Log a finding | Popup **+ Finding** — title only is enough |
 | See findings by quarter, month, week or day | Dashboard → Findings → pick a quarter, then a month, **W1–W6** or a day |
+| Compare programs, or start a timer on one | Dashboard → Programs; click a card for its own page |
 | Update a status or bounty | Dashboard → Findings → click the finding |
 | See a day's sessions | Dashboard → Sessions |
 | Every breakdown | Analytics |
@@ -52,7 +53,7 @@ code change, not a migration.
 
 | Entity | Fields |
 | --- | --- |
-| `Program` | `id, name, url, platform, active, notes, createdAt, updatedAt` |
+| `Program` | `id, name, url, platform, active, payout, scope, notes, createdAt, updatedAt` |
 | `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, topic, createdAt` |
 | `Finding` | `id, ref, title, type, programId, severity, status, bounty, currency, notes, url, createdAt, updatedAt, statusTimestamps, paidAt` |
 | `FindingHistory` | `id, findingId, timestamp, field, oldValue, newValue` |

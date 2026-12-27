@@ -110,22 +110,48 @@ export function timerBar(ctx, { study = false } = {}) {
     start);
 }
 
-function runningBar(ctx) {
-  const { active } = ctx;
-  const stop = el('button', {
-    class: 'timer-btn stop',
+async function stopTimer(button) {
+  button.disabled = true;
+  try {
+    const result = await repo.stopSession();
+    if (result.discarded) toast('Too short to save — discarded', 'err');
+    else toast(`Saved ${formatDuration(result.session.durationMs)}`);
+  } catch (err) {
+    reportError(err, 'stopping session');
+    button.disabled = false;
+  }
+}
+
+/** Start or stop the timer for one program, with the activity used last. */
+export function programTimerButton(ctx, programId) {
+  const { active, settings, prefs } = ctx;
+  if (active?.programId === programId) {
+    const stop = el('button', { class: 'btn-sm program-timer stop', title: 'Stop the timer', onClick: () => stopTimer(stop) },
+      '■ ', el('span', { class: 'mono live-clock' }, formatClock(repo.elapsedOf(active))));
+    return stop;
+  }
+  const hunting = settings.activities.filter((a) => !a.archived && a.id !== STUDY_ACTIVITY);
+  const activity = hunting.find((a) => a.id === prefs.lastActivity) ?? hunting[0];
+  const start = el('button', {
+    class: 'btn-sm program-timer go',
+    disabled: Boolean(active) || null,
+    title: active ? 'Another session is running' : `Start the timer · ${activity?.label ?? 'Hunt'}`,
     onClick: async () => {
-      stop.disabled = true;
+      start.disabled = true;
       try {
-        const result = await repo.stopSession();
-        if (result.discarded) toast('Too short to save — discarded', 'err');
-        else toast(`Saved ${formatDuration(result.session.durationMs)}`);
+        await repo.startSession({ programId, activity: activity?.id });
       } catch (err) {
-        reportError(err, 'stopping session');
-        stop.disabled = false;
+        reportError(err, 'starting session');
+        start.disabled = false;
       }
     },
-  }, 'STOP');
+  }, '▶ Start');
+  return start;
+}
+
+function runningBar(ctx) {
+  const { active } = ctx;
+  const stop = el('button', { class: 'timer-btn stop', onClick: () => stopTimer(stop) }, 'STOP');
 
   const discard = async () => {
     if (!confirm('Discard this session without saving it?')) return;

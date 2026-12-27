@@ -196,6 +196,72 @@ export function byProgram(sessions, findings, programs) {
   return toSortedRows(map);
 }
 
+const BEST_MIN_MS = 5 * MS.HOUR;
+const DRY_MIN_MS = 40 * MS.HOUR;
+const IDLE_MIN_DAYS = 30;
+
+/**
+ * One row per program for the Programs page: totals, the last 12 weeks of
+ * hours, and signals on where time is or is not paying off.
+ *
+ * - best: the highest $/hour, once two programs have enough hours to compare
+ * - dryMs: hunting time since the last paid bounty, once it passes 40 hours
+ * - idleDays: days since an active program was last worked on, from 30 up
+ */
+export function programOverview(programs, sessions, findings, now = Date.now()) {
+  const totals = new Map(byProgram(sessions, findings, programs).map((r) => [r.id, r]));
+  const today = startOfDay(now);
+  const daysSince = (ts) => Math.max(0, Math.round((today - startOfDay(ts)) / MS.DAY));
+
+  const rows = programs.map((program) => {
+    const t = totals.get(program.id);
+    const own = sessions.filter((s) => s.programId === program.id);
+    const found = findings.filter((f) => f.programId === program.id);
+
+    const weeks = Array(12).fill(0);
+    for (const s of own) {
+      const ago = Math.floor(daysSince(s.startTime) / 7);
+      if (ago < weeks.length) weeks[weeks.length - 1 - ago] += s.durationMs || 0;
+    }
+
+    const times = [...own.map((s) => s.endTime), ...found.map((f) => f.createdAt)];
+    const lastActive = times.length ? times.reduce((a, b) => Math.max(a, b)) : null;
+    const daysAgo = lastActive == null ? null : daysSince(lastActive);
+    const lastPaid = found.filter((f) => f.status === 'paid')
+      .reduce((latest, f) => Math.max(latest, paidAtOf(f) ?? f.createdAt), 0);
+    const dryMs = own.filter((s) => s.startTime >= lastPaid).reduce((sum, s) => sum + huntMsOf(s), 0);
+
+    return {
+      program,
+      focusedMs: t?.value ?? 0,
+      huntMs: t?.huntMs ?? 0,
+      findings: t?.findings ?? 0,
+      paidFindings: t?.paidFindings ?? 0,
+      bounty: t?.bounty ?? 0,
+      perHour: t?.perHour ?? null,
+      weeks,
+      lastActive,
+      daysAgo,
+      signals: {
+        best: false,
+        dryMs: program.active && dryMs >= DRY_MIN_MS ? dryMs : 0,
+        idleDays: program.active && daysAgo >= IDLE_MIN_DAYS ? daysAgo : 0,
+      },
+    };
+  });
+
+  const comparable = rows.filter((r) => r.huntMs >= BEST_MIN_MS).sort((a, b) => b.perHour - a.perHour);
+  if (comparable.length > 1 && comparable[0].perHour > comparable[1].perHour) comparable[0].signals.best = true;
+  return rows;
+}
+
+/** Order overview rows; ties fall back to the most recently worked on. */
+export function sortPrograms(rows, by = 'recent') {
+  const recent = (r) => r.lastActive ?? r.program.createdAt;
+  const value = { bounty: (r) => r.bounty, perHour: (r) => r.perHour ?? -1 }[by] ?? recent;
+  return [...rows].sort((a, b) => (value(b) - value(a)) || (recent(b) - recent(a)));
+}
+
 /** Findings and bounty per vulnerability type. */
 export function byType(findings) {
   const map = new Map();

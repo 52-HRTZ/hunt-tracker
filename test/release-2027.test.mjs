@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {
   convertFindings, unconvertedTotals, summarize, longestStreak, byTopic, knownTopics,
   studySessions, goalProgress, daysInMonth, monthRange, yearReview, studyReview,
-  byProgram, monthlySeries, findingsCalendar, quickTypes,
+  byProgram, monthlySeries, findingsCalendar, quickTypes, programOverview, sortPrograms,
 } from '../src/lib/analytics.js';
 import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
-import { makeSession, makeGoal, makeFinding, VULN_GROUPS, VULN_TYPES } from '../src/lib/models.js';
+import { makeSession, makeGoal, makeFinding, makeProgram, VULN_GROUPS, VULN_TYPES } from '../src/lib/models.js';
 
 const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const session = (start, minutes, extra = {}) => makeSession({
@@ -151,4 +151,35 @@ test('quick bug types lead with the ones used most and fill up with common ones'
   assert.deepEqual(picks.slice(0, 3), ['My Type', 'SSRF', 'XSS']);
   assert.equal(picks.length, 10);
   assert.equal(new Set(picks).size, 10);
+});
+
+test('program signals point at the best payer, dry spells and neglected targets', () => {
+  const now = at(2027, 6, 30, 12);
+  const [good, dry, idle, off] = ['good', 'dry', 'idle', 'off'].map((id) => makeProgram({ id, name: id, active: id !== 'off' }));
+  const sessions = [
+    session(at(2027, 6, 20), 600, { programId: 'good' }),
+    // 35h before the payment and 45h after it: only the 45h are dry.
+    session(at(2027, 5, 1), 35 * 60, { programId: 'dry' }),
+    session(at(2027, 6, 10), 45 * 60, { programId: 'dry' }),
+    session(at(2027, 6, 29), 50 * 60, { programId: 'dry', activity: 'study' }),
+    session(at(2027, 5, 1), 60, { programId: 'idle' }),
+    session(at(2027, 1, 1), 60 * 60, { programId: 'off' }),
+  ];
+  const paid = (programId, bounty, paidAt) => makeFinding({ programId, bounty, status: 'paid', createdAt: paidAt, paidAt });
+  const findings = [paid('good', 1000, at(2027, 6, 21)), paid('dry', 100, at(2027, 6, 1)), paid('idle', 900, at(2027, 5, 1))];
+  const rows = programOverview([good, dry, idle, off], sessions, findings, now);
+  const signals = Object.fromEntries(rows.map((r) => [r.program.id, r.signals]));
+
+  // idle earned more per hour, but one hour is too little to compare.
+  assert.deepEqual(rows.filter((r) => r.signals.best).map((r) => r.program.id), ['good']);
+  assert.equal(signals.dry.dryMs, 45 * 3600000);
+  assert.equal(signals.good.dryMs, 0);
+  assert.equal(signals.idle.idleDays, 60);
+  assert.deepEqual(signals.off, { best: false, dryMs: 0, idleDays: 0 }, 'inactive programs do not nag');
+  assert.equal(rows[0].weeks.reduce((a, b) => a + b), 10 * 3600000);
+
+  const order = (by) => sortPrograms(rows, by).map((r) => r.program.id);
+  assert.deepEqual(order('bounty').slice(0, 2), ['good', 'idle']);
+  assert.deepEqual(order('perHour').slice(0, 2), ['idle', 'good']);
+  assert.equal(order('recent').at(-1), 'off');
 });

@@ -116,6 +116,8 @@ export function makeProgram(input = {}) {
     url: (input.url ?? '').trim(),
     platform: input.platform ?? '',
     active: input.active !== false,
+    payout: (input.payout ?? '').trim(),
+    scope: input.scope ?? '',
     notes: input.notes ?? '',
     createdAt: input.createdAt ?? now,
     updatedAt: now,

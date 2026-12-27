@@ -142,8 +142,9 @@ export function historyCsv(history, findings) {
 export function programsCsv(programs) {
   const rows = [...programs].map((p) => [
     p.id, p.name, p.url, p.platform, p.active ? 'active' : 'inactive', dateKey(p.createdAt), p.notes ?? '',
+    p.payout ?? '', p.scope ?? '',
   ]);
-  return toCsv(['id', 'name', 'url', 'platform', 'state', 'created_date', 'notes'], rows);
+  return toCsv(['id', 'name', 'url', 'platform', 'state', 'created_date', 'notes', 'payout', 'scope'], rows);
 }
 
 /**

@@ -964,8 +964,8 @@ await check('privacy mode hides program names behind stable aliases', async () =
   // The same alias on another screen.
   await page.goto(appUrl('#programs'));
   await page.reload();
-  await page.waitForSelector('.table tbody tr');
-  const onPrograms = await page.textContent('.table');
+  await page.waitForSelector('.program-card');
+  const onPrograms = await page.textContent('.programs-pane');
   for (const n of names) assert(!onPrograms.includes(n), `"${n}" leaked on the Programs view`);
 
   const aliasOnFindings = await page.evaluate(async () => {
@@ -1074,7 +1074,7 @@ await check('the page never scrolls — only the inner pane does', async () => {
     await page.setViewportSize({ width: w, height: h });
     for (const [hash, sel] of [
       ['#findings', '.finding-row'], ['#goals', '.goal-row'],
-      ['#programs', '.table'], ['#data', '.panel'],
+      ['#programs', '.program-card'], ['#data', '.panel'],
     ]) {
       await page.goto(appUrl(hash));
       await page.reload();
@@ -1314,6 +1314,73 @@ await check('a URL saved earlier survives an edit and is still shown', async () 
   await page.click('.modal-foot button:text("Close")');
 });
 
+await check('a program card opens its own page, and Back returns to the cards', async () => {
+  await page.goto(appUrl('#programs'));
+  await page.reload();
+  await page.waitForSelector('.program-card');
+  await page.click('.program-card:has-text("Acme Corp")'); // anywhere on the card
+  await page.waitForSelector('.program-title h2:text("Acme Corp")');
+  assert(/#programs\/p_/.test(page.url()), `no address of its own: ${page.url()}`);
+  assert(await page.$('.map-day.is-selected') && await page.$('.session-card'), 'the map must open on a day worked');
+  await page.click('button:text("+ New finding")');
+  const chosen = await page.$eval('.finding-form .form-side select', (n) => n.selectedOptions[0].textContent);
+  assert(chosen === 'Acme Corp', `new finding should be for this program, got ${chosen}`);
+  await page.click('.modal-foot button:text("Close")');
+  const top = await page.$eval('.programs-pane', (n) => { n.scrollTop = 200; return n.scrollTop; });
+  await page.waitForTimeout(100);
+  await page.click('.programs-pane .finding-row');
+  assert(await page.$eval('.programs-pane', (n) => n.scrollTop) === top, 'opening a finding lost the scroll position');
+  await page.click('.modal-foot button:text("Close")');
+  await page.goBack();
+  await page.waitForSelector('.program-card');
+});
+
+await check('a program keeps its platform, payout and scope, and links to its page', async () => {
+  await page.click('button:text("+ New program")');
+  await page.fill('.modal input >> nth=0', 'Initech');
+  await page.click('.segment:text-is("Bugcrowd")');
+  await page.fill('.modal input[placeholder^="https"]', 'bugcrowd.com/initech');
+  await page.fill('.modal input[placeholder*="$100"]', '$150 - $4,500');
+  await page.fill('.modal textarea >> nth=0', '*.initech.example');
+  await page.click('button:text("Create program")');
+  const card = '.program-card:has-text("Initech")';
+  await page.waitForSelector(card);
+  assert(/Bugcrowd/.test(await page.textContent(card)), 'platform missing');
+  assert(await page.getAttribute(`${card} .program-link`, 'href') === 'https://bugcrowd.com/initech', 'link is wrong');
+  await page.click(`${card} .program-name`);
+  const about = await page.textContent('.program-about');
+  assert(/\$150 - \$4,500/.test(about) && /\*\.initech\.example/.test(about), `about: ${about}`);
+  await page.click('#privacy-toggle');
+  const hidden = await page.textContent('#view');
+  assert(!/initech|4,500/i.test(hidden) && !(await page.$('.program-link')), 'leaked in privacy mode');
+  await page.click('#privacy-toggle');
+});
+
+await check('the timer starts and stops from a program card', async () => {
+  await page.click('.program-title a:text("Programs")');
+  await page.click('.program-card:has-text("Initech") .program-timer.go');
+  await page.waitForSelector('.program-card.is-running:has-text("Initech") .program-timer.stop');
+  assert(await page.$$eval('.program-timer.go:not([disabled])', (ns) => ns.length) === 0, 'a second timer could start');
+  await page.click('.program-timer.stop');
+  await page.waitForSelector('.program-card.is-running', { state: 'detached' });
+});
+
+await check('inactive programs are folded away, and the order is remembered', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const p = (await repo.listPrograms()).find((x) => x.name === 'Initech');
+    await repo.saveProgram({ ...p, active: false });
+  });
+  await page.click('.period-btn:text("Bounty")');
+  await page.waitForTimeout(200);
+  await page.reload();
+  await page.waitForSelector('.programs-inactive');
+  assert(!(await page.isVisible('.program-card:has-text("Initech")')), 'inactive program should be folded');
+  assert(await page.$('.period-btn.is-active:text("Bounty")'), 'the order was not remembered');
+  await page.click('.programs-inactive summary');
+  assert(await page.isVisible('.program-card:has-text("Initech")'), 'inactive program should unfold');
+});
+
 await check('a session can be added by hand, edited, and moves with its date', async () => {
   await page.goto(appUrl('#dashboard'));
   await page.reload();
@@ -1445,7 +1512,7 @@ await check('every view still renders', async () => {
     ['#year', '.map-grid', 'Year'],
     ['#analytics', '.stat-grid .stat', 'Analytics'],
     ['#findings', '.finding-row', 'Findings'],
-    ['#programs', '.table tbody tr', 'Programs'],
+    ['#programs', '.program-card', 'Programs'],
     ['#goals', '.view-head', 'Goals'],
     ['#data', '.panel', 'Data'],
   ]) {

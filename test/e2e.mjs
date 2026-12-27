@@ -503,8 +503,8 @@ await check('finding filters narrow the list', async () => {
 
 await check('programs list their own time, findings and bounty', async () => {
   await app.goto(appUrl(session.id, '#programs'));
-  await app.waitForSelector('.table tbody tr');
-  const text = await app.textContent('.table');
+  await app.waitForSelector('.program-card');
+  const text = await app.textContent('.programs-pane');
   assert.match(text, /Walmart/);
   assert.match(text, /Shopify/);
   assert.match(text, /Mozilla/);
@@ -512,7 +512,8 @@ await check('programs list their own time, findings and bounty', async () => {
 });
 
 await check('a program in use cannot be silently deleted', async () => {
-  await app.click('.table tbody tr:first-child .link-btn');
+  await app.click('.program-card:has-text("Mozilla") .program-name');
+  await app.click('button:text-is("Edit")');
   await app.waitForSelector('.editor-form');
   const dialogs = [];
   // Accept the "really delete?" prompt; the refusal is the SECOND dialog.
@@ -525,7 +526,7 @@ await check('a program in use cannot be silently deleted', async () => {
   assert.ok(dialogs.some((m) => /In use by/.test(m)), `expected a refusal, saw: ${dialogs.join(' | ')}`);
   // Refusing must leave the program intact.
   await app.waitForTimeout(200);
-  assert.match(await app.textContent('.table'), /Mozilla/);
+  assert.match(await app.textContent('.program-title'), /Mozilla/);
 });
 
 /* 9. Export / import ------------------------------------------------------- */

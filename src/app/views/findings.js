@@ -32,7 +32,7 @@ const FIELD_LABELS = {
 };
 
 /** Local UI state that must survive a re-render of the list. */
-const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false, scrollTop: 0,
+const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false, newProgramId: null, scrollTop: 0,
   // The open year and quarter, and the month, week or day picked inside it.
   // An undefined quarter means "wherever the newest finding is"; null is closed.
   year: null, quarter: undefined, scope: null };
@@ -40,7 +40,6 @@ const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: n
 export function renderFindings(root, ctx) {
   const { programs, findings, moneyFindings, settings } = ctx;
   const currency = settings.defaultCurrency;
-  const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name, { noneLabel: '—' });
 
   // Newest discovery first, ties broken by creation sequence so the order never
   // wobbles between renders. The NUMBER is separate from the position: each
@@ -88,7 +87,7 @@ export function renderFindings(root, ctx) {
       }, programLabel(p.id, p.name)))),
     el('button', {
       class: 'btn-primary btn-sm',
-      onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
+      onClick: () => openNewFinding(ctx),
     }, '+ New finding'));
 
   /* ----------------------------------------------------------- calendar -- */
@@ -96,29 +95,6 @@ export function renderFindings(root, ctx) {
   const yearOf = (f) => new Date(f.createdAt).getFullYear();
   const firstYear = ordered.length ? yearOf(ordered.at(-1)) : thisYear;
   if (ui.year == null) ui.year = ordered.length ? yearOf(ordered[0]) : thisYear;
-
-  const cardOf = (f) => {
-    const st = STATUS_BY_ID[f.status];
-    const sv = SEVERITY_BY_ID[f.severity];
-    const day = dateKey(f.createdAt);
-    return el('button', {
-      class: 'finding-row',
-      style: { borderLeftColor: sv?.color ?? 'var(--line)' },
-      onClick: () => { ui.editingId = f.id; ui.creating = false; ctx.rerender(); },
-    },
-      el('span', { class: 'finding-line' },
-        el('span', { class: 'finding-title truncate', title: findingTitle(f) }, findingTitle(f)),
-        el('span', { class: `finding-bounty mono ${f.status === 'paid' && f.bounty ? 'tone-money' : 'dim'}` },
-          f.bounty ? money(f.bounty, f.currency) : '')),
-      el('span', { class: 'finding-meta dim truncate' },
-        el('span', { class: 'finding-ref mono' }, `#${f.ref}`),
-        [f.type, f.programId ? programName(f.programId) : null].filter(Boolean).map((t) => ` · ${t}`)),
-      el('span', { class: 'finding-line' },
-        el('span', { class: 'finding-date dim', title: formatDayLong(day) },
-          yearOf(f) === thisYear ? formatDayShort(day) : formatDayLong(day)),
-        el('span', { class: 'finding-severity', style: { color: sv?.color ?? null } }, sv?.label ?? f.severity),
-        pill(st?.label ?? f.status, st?.color ?? '#64748b')));
-  };
 
   const count = (list) => `${list.length} finding${list.length === 1 ? '' : 's'}`;
   const paidText = (list) => {
@@ -188,7 +164,7 @@ export function renderFindings(root, ctx) {
         ])));
   };
 
-  const cards = (list) => el('div', { class: 'finding-cards' }, list.map(cardOf));
+  const cards = (list) => findingCards(ctx, list);
 
   function refresh() {
     const top = pane.scrollTop;
@@ -257,10 +233,53 @@ export function renderFindings(root, ctx) {
   pane.scrollTop = ui.scrollTop;
   pane.addEventListener('scroll', () => { ui.scrollTop = pane.scrollTop; });
 
-  // The editor is a dialog, so opening it never pushes the list down.
+  renderFindingDialog(root, ctx);
+}
+
+/* --------------------------------------------------- shared with Programs -- */
+
+/** Findings as small cards; a click opens the finding on the same page. */
+export function findingCards(ctx, list) {
+  const { programs } = ctx;
+  const thisYear = new Date().getFullYear();
+  return el('div', { class: 'finding-cards' }, list.map((f) => {
+    const st = STATUS_BY_ID[f.status];
+    const sv = SEVERITY_BY_ID[f.severity];
+    const day = dateKey(f.createdAt);
+    const program = f.programId ? programLabel(f.programId, programs.find((p) => p.id === f.programId)?.name) : null;
+    return el('button', {
+      class: 'finding-row',
+      style: { borderLeftColor: sv?.color ?? 'var(--line)' },
+      onClick: () => { ui.editingId = f.id; ui.creating = false; ctx.rerender(); },
+    },
+      el('span', { class: 'finding-line' },
+        el('span', { class: 'finding-title truncate', title: findingTitle(f) }, findingTitle(f)),
+        el('span', { class: `finding-bounty mono ${f.status === 'paid' && f.bounty ? 'tone-money' : 'dim'}` },
+          f.bounty ? money(f.bounty, f.currency) : '')),
+      el('span', { class: 'finding-meta dim truncate' },
+        el('span', { class: 'finding-ref mono' }, `#${f.ref}`),
+        [f.type, program].filter(Boolean).map((t) => ` · ${t}`)),
+      el('span', { class: 'finding-line' },
+        el('span', { class: 'finding-date dim', title: formatDayLong(day) },
+          new Date(f.createdAt).getFullYear() === thisYear ? formatDayShort(day) : formatDayLong(day)),
+        el('span', { class: 'finding-severity', style: { color: sv?.color ?? null } }, sv?.label ?? f.severity),
+        pill(st?.label ?? f.status, st?.color ?? '#64748b')));
+  }));
+}
+
+export function openNewFinding(ctx, { programId = null } = {}) {
+  Object.assign(ui, { creating: true, editingId: null, newProgramId: programId });
+  ctx.rerender();
+}
+
+/**
+ * Append the open finding dialog, if there is one. Call last in a view. It is a
+ * dialog so that opening it never pushes the list down.
+ */
+export function renderFindingDialog(root, ctx) {
   if (ui.creating) root.append(renderEditor(null, ctx));
   else if (ui.editingId) {
-    const finding = findings.find((f) => f.id === ui.editingId);
+    const finding = ctx.findings.find((f) => f.id === ui.editingId);
     if (finding) root.append(renderEditor(finding, ctx));
     else ui.editingId = null;
   }
@@ -293,7 +312,7 @@ function renderEditor(finding, ctx) {
   const { programs, settings, history, reload } = ctx;
   const isNew = !finding;
   const values = finding ?? {
-    title: '', type: '', programId: '', severity: 'medium', status: 'new',
+    title: '', type: '', programId: ui.newProgramId ?? '', severity: 'medium', status: 'new',
     bounty: 0, currency: settings.defaultCurrency, notes: '', url: '',
   };
   const tsToDateValue = (ts) => (ts ? dateKey(ts) : dateKey());

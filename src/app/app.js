@@ -53,6 +53,8 @@ function leaveView() {
 
 const state = {
   view: 'dashboard',
+  // What follows the view in the hash, e.g. the program in #programs/<id>.
+  param: null,
   period: 'month',
   dayKey: dateKey(),
   data: null,
@@ -152,6 +154,7 @@ function render() {
   const ctx = {
     ...state.data,
     active: state.active,
+    param: state.param,
     // Same findings with every bounty in the default currency, for totals.
     moneyFindings: convertFindings(state.data.findings, state.data.settings),
     period: state.period,
@@ -190,15 +193,20 @@ function applyHash() {
   const [name, param] = raw.split('/');
   // The Day page is now a panel on the Dashboard; old links still work.
   const view = name === 'day' ? 'dashboard' : name;
-  if (view && VIEWS[view] && view !== state.view) leaveView();
-  if (view && VIEWS[view]) state.view = view;
+  if (view && VIEWS[view]) {
+    const next = name === 'day' ? null : (param ?? null);
+    if (view !== state.view || next !== state.param) leaveView();
+    state.view = view;
+    state.param = next;
+  }
   if (name === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
   render();
 }
 
 function navigate(view) {
-  if (view !== state.view) leaveView();
+  if (view !== state.view || state.param) leaveView();
   state.view = view;
+  state.param = null;
   location.hash = view;
   // hashchange fires and calls render(); set it here too for the no-change case.
   render();
