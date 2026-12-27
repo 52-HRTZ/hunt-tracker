@@ -389,8 +389,10 @@
 .editor-wrap { scroll-margin-top: 70px; }
 .editor-form { display: flex; flex-direction: column; }
 .editor-actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
-.quick-status { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px;
-  padding-bottom: 13px; border-bottom: 1px solid var(--line-soft); }
+/* Eight outcomes side by side: a row over a saved finding, two columns in the side panel. */
+.status-row { margin-bottom: 14px; padding-bottom: 13px; border-bottom: 1px solid var(--line-soft); }
+.form-side .segments-wrap { display: grid; grid-template-columns: 1fr 1fr; }
+.form-side .segments-wrap .segment { padding: 6px 4px; font-size: 11.5px; }
 
 /* -------------------------------------------------------------- timeline -- */
 

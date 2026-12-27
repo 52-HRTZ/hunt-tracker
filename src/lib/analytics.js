@@ -445,7 +445,8 @@ export function lifecycle(findings) {
     const rep = reportedAt(f);
     const tri = triagedAt(f);
     const paid = paidAtOf(f);
-    if (rep != null) toReport.push(rep - f.createdAt);
+    // A finding written down as already reported says nothing about how long that took.
+    if (rep != null && rep > f.createdAt) toReport.push(rep - f.createdAt);
     if (rep != null && tri != null && tri >= rep) toTriage.push(tri - rep);
     if (tri != null && paid != null && paid >= tri) toPay.push(paid - tri);
     if (paid != null) discoveryToPay.push(paid - f.createdAt);

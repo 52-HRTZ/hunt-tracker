@@ -452,7 +452,6 @@ async function onSaveFinding(event) {
       programId: $('fs-program').value || null,
       severity: $('fs-severity').value,
       notes: $('fs-notes').value.trim(),
-      status: 'new',
       bounty: 0,
       currency: state.settings.defaultCurrency,
       ...(pickedDate ? { createdAt: pickedDate } : {}),

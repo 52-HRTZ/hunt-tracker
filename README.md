@@ -64,6 +64,11 @@ code change, not a migration.
 single denormalised field is what makes time-to-report, time-to-triage,
 time-to-payment and program response time computable without replaying history.
 
+A finding is `reported`, `triaged`, `duplicate`, `informative`, `needs-info`,
+`na`, `spam` or `paid`. Statuses from before 2027 (`new`, `testing`,
+`confirmed`, `pending`, `rejected`, `closed`) can no longer be picked, but a
+finding that has one keeps it until another is chosen.
+
 ### Rules the data model enforces
 
 - **Elapsed time is never counted in memory.** It is always `now - startTime`

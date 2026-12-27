@@ -1,7 +1,7 @@
 /**
  * Pure-logic tests for the features added on top of the aggregation engine:
  * drafts, finding order/numbering, custom vulnerability types, the
- * "Pending Program" status, monthly goal progress, and privacy mode.
+ * finding statuses, monthly goal progress, and privacy mode.
  *
  * A tiny chrome.storage.local fake lets the draft and privacy code run under
  * Node exactly as it does in the extension.
@@ -249,15 +249,21 @@ test('missing or malformed custom types degrade to the defaults', () => {
   assert.deepEqual(vulnTypeOptions(undefined), models.VULN_TYPES);
 });
 
-/* ================================================ PENDING PROGRAM ====== */
+/* ================================================ STATUSES ============= */
 
-test('"Pending Program" exists with its own badge colour', () => {
-  const s = models.STATUS_BY_ID.pending;
-  assert.ok(s, 'status must exist');
-  assert.equal(s.label, 'Pending Program');
-  assert.match(s.color, /^#[0-9a-f]{6}$/i);
+test('findings can be reported, triaged, closed the ways HackerOne does, or paid', () => {
+  assert.deepEqual(models.FINDING_STATUSES.map((s) => s.label),
+    ['Reported', 'Triaged', 'Duplicate', 'Informative', 'Needs more info', 'N/A', 'Spam', 'Paid']);
   const colors = models.FINDING_STATUSES.map((x) => x.color.toLowerCase());
   assert.equal(new Set(colors).size, colors.length, 'every status colour is distinct');
+  assert.equal(models.makeFinding({ title: 'x' }).status, 'reported');
+});
+
+test('needs more info is not a verdict; N/A and spam are', () => {
+  const s = analytics.summarize({ findings: ['needs-info', 'na', 'spam', 'triaged']
+    .map((status) => models.makeFinding({ status, createdAt: at(2026, 10, 1) })) });
+  assert.equal(s.reports, 4);
+  assert.equal(s.resolved, 3);
 });
 
 test('pending counts as submitted but not yet accepted or rejected', () => {
@@ -279,10 +285,10 @@ test('a pending finding counts as reported and leaves signal rate undecided', ()
   assert.equal(s.signalRate, null);
 });
 
-test('existing findings keep their status when the new one is added', () => {
+test('findings saved with an old status still show its name', () => {
   for (const id of ['new', 'testing', 'confirmed', 'reported', 'triaged', 'paid',
     'duplicate', 'informative', 'rejected', 'closed']) {
-    assert.ok(models.STATUS_BY_ID[id], `${id} must still exist`);
+    assert.ok(models.STATUS_BY_ID[id]?.label, `${id} must still have a name`);
   }
 });
 

@@ -13,7 +13,7 @@ import {
   currencyNote, maskDetail,
 } from '../ui.js';
 import {
-  FINDING_STATUSES, SEVERITIES, VULN_TYPES, VULN_GROUPS, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
+  FINDING_STATUSES, OLD_STATUSES, SEVERITIES, VULN_TYPES, VULN_GROUPS, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
 import { formatDayLong, formatDayShort, dateKey, dateKeyToTs, monthKey, parseDateInput } from '../../lib/time.js';
 import { reportedAt, triagedAt, paidAtOf, sumMoney, findingsCalendar } from '../../lib/analytics.js';
@@ -63,6 +63,10 @@ export function renderFindings(root, ctx) {
     });
   };
 
+  // Old statuses are offered only while some finding still has one.
+  const oldInUse = OLD_STATUSES.filter((s) => findings.some((f) => f.status === s.id));
+  if (![...FINDING_STATUSES, ...oldInUse].some((s) => s.id === ui.statusFilter)) ui.statusFilter = 'all';
+
   const filters = el('div', { class: 'filter-bar' },
     el('input', {
       type: 'search', placeholder: 'Search findings…', value: ui.search, class: 'filter-search',
@@ -73,7 +77,7 @@ export function renderFindings(root, ctx) {
       onChange: (e) => { ui.statusFilter = e.target.value; refresh(); },
     },
       el('option', { value: 'all', selected: ui.statusFilter === 'all' || null }, 'All statuses'),
-      FINDING_STATUSES.map((s) => el('option', {
+      [...FINDING_STATUSES, ...oldInUse].map((s) => el('option', {
         value: s.id, selected: ui.statusFilter === s.id || null,
       }, s.label))),
     el('select', {
@@ -312,7 +316,7 @@ function renderEditor(finding, ctx) {
   const { programs, settings, history, reload } = ctx;
   const isNew = !finding;
   const values = finding ?? {
-    title: '', type: '', programId: ui.newProgramId ?? '', severity: 'medium', status: 'new',
+    title: '', type: '', programId: ui.newProgramId ?? '', severity: 'medium', status: FINDING_STATUSES[0].id,
     bounty: 0, currency: settings.defaultCurrency, notes: '', url: '',
   };
   const tsToDateValue = (ts) => (ts ? dateKey(ts) : dateKey());
@@ -342,8 +346,12 @@ function renderEditor(finding, ctx) {
   const severityPicker = segmented(severitySelect, SEVERITIES.map((s) => ({
     ...s, label: s.id === 'info' ? 'Info' : s.label, title: s.label,
   })));
+  // A status from before 2027 stays in the row until another one is picked.
+  const statuses = FINDING_STATUSES.some((s) => s.id === values.status)
+    ? FINDING_STATUSES : [STATUS_BY_ID[values.status] ?? { id: values.status, label: values.status }, ...FINDING_STATUSES];
   const statusSelect = el('select', {},
-    FINDING_STATUSES.map((s) => el('option', { value: s.id, selected: values.status === s.id || null }, s.label)));
+    statuses.map((s) => el('option', { value: s.id, selected: values.status === s.id || null }, s.label)));
+  const statusPicker = segmented(statusSelect, statuses, { wrap: true });
   const bountyInput = numberInput({
     value: values.bounty ? String(values.bounty) : '',
     placeholder: '0',
@@ -369,13 +377,18 @@ function renderEditor(finding, ctx) {
       type: typeInput,
       programId: programSelect,
       severity: severitySelect,
-      status: statusSelect,
       bounty: bountyInput,
       currency: currencySelect,
       notes: notesInput,
-      ...(isNew ? { discoveryDate: discoveryDateInput } : {}),
+      // A saved finding's status is stored the moment it is picked, never drafted.
+      ...(isNew ? { status: statusSelect, discoveryDate: discoveryDateInput } : {}),
     },
-    onRestore: () => { typeBoard.sync(); severityPicker.sync(); },
+    onRestore: () => {
+      if (!statusSelect.value) statusSelect.value = values.status; // a draft from before 2027
+      typeBoard.sync();
+      severityPicker.sync();
+      statusPicker.sync();
+    },
   });
   draft.restore().then((restored) => {
     if (restored) toast('Restored your unsaved draft');
@@ -396,12 +409,12 @@ function renderEditor(finding, ctx) {
       type: typeInput.value.trim(),
       programId: programSelect.value || null,
       severity: severitySelect.value,
-      status: statusSelect.value,
       bounty: Math.max(0, Number(bountyInput.value) || 0),
       currency: currencySelect.value,
       notes: notesInput.value,
     };
     if (isNew) {
+      patch.status = statusSelect.value;
       const picked = parseDateInput(discoveryDateInput.value);
       if (picked) patch.createdAt = picked;
     }
@@ -440,27 +453,20 @@ function renderEditor(finding, ctx) {
     }
   }
 
-  /* Quick status buttons: the common path is one click, not a dropdown. */
-  const quickStatus = finding
-    ? el('div', { class: 'quick-status' },
-      FINDING_STATUSES.filter((s) => s.id !== finding.status).slice(0, 6).map((s) => el('button', {
-        class: 'btn-sm',
-        title: `Move to ${s.label}`,
-        onClick: async () => {
-          try {
-            // A stored draft holds the old status too, and restoring it after
-            // the reload would silently undo this click on the next save.
-            statusSelect.value = s.id;
-            await draft.persist();
-            await repo.updateFinding(finding.id, { status: s.id });
-            toast(`#${finding.ref} → ${s.label}`);
-            await reload();
-          } catch (err) {
-            reportError(err, 'changing status');
-          }
-        },
-      }, `→ ${s.label}`)))
-    : null;
+  /* A saved finding changes status in one click, without Save: it is the most common edit. */
+  async function changeStatus() {
+    const next = STATUS_BY_ID[statusSelect.value];
+    if (!next || next.id === finding.status) return;
+    try {
+      await draft.persist(); // the redraw must bring back what was typed
+      await repo.updateFinding(finding.id, { status: next.id });
+      toast(`#${finding.ref} → ${next.label}`);
+      await reload();
+    } catch (err) {
+      reportError(err, 'changing status');
+    }
+  }
+  if (!isNew) statusSelect.addEventListener('change', changeStatus);
 
   const form = el('div', { class: 'editor-form finding-form' },
     el('div', { class: 'form-main' },
@@ -473,13 +479,13 @@ function renderEditor(finding, ctx) {
       field('Program', programSelect),
       isNew ? field('Discovery date', discoveryDateInput) : null,
       field('Severity', severityPicker.wrap),
-      field('Status', statusSelect),
+      isNew ? field('Status', statusPicker.wrap) : null,
       el('div', { class: 'field-row bounty-row' },
         field('Bounty', bountyInput),
         field('Currency', currencySelect))));
 
   const body = el('div', { class: 'editor-wrap' },
-    quickStatus,
+    isNew ? null : el('div', { class: 'status-row' }, statusPicker.wrap),
     form,
     finding ? sectionCard('History', renderHistory(finding, history, programs)) : null,
     finding ? sectionCard('Timings', renderTimings(finding)) : null);

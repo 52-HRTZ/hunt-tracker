@@ -1,7 +1,7 @@
 /**
  * Browser tests for the new features, driven against the real unpacked
  * extension: draft autosave/restore across a popup close, finding order and
- * numbering, the vulnerability-type combobox, the Pending Program status,
+ * numbering, the vulnerability-type combobox, finding statuses,
  * monthly goals, and privacy mode.
  *
  * Run with: npm run test:e2e:features
@@ -361,42 +361,53 @@ await check('a brand-new custom type is accepted and remembered', async () => {
   await page.click('button:text("Close")');
 });
 
-/* ===================================================== PENDING PROGRAM === */
+/* ============================================================ STATUSES === */
 
-await check('"Pending Program" is selectable and renders its own badge', async () => {
+const setStatus = (title, status) => page.evaluate(async ([t, st]) => {
+  const repo = await import('./../lib/repo.js');
+  const f = (await repo.listFindings()).find((x) => x.title === t);
+  await repo.updateFinding(f.id, { status: st });
+}, [title, status]);
+
+await check('a new finding starts as Reported and takes any status in one click', async () => {
   await page.goto(appUrl('#findings'));
-  await showAllFindings();
-  await page.click('.finding-title:text("Newest find")');
-  await page.waitForSelector('.editor-form');
-  const statusOpts = await page.$$eval('.editor-form select >> nth=2',
-    (ns) => [...ns[0].options].map((o) => o.textContent));
-  assert(statusOpts.includes('Pending Program'), `missing status: ${statusOpts.join(',')}`);
-
-  await page.selectOption('.editor-form select >> nth=2', 'pending');
-  await page.click('button:text("Save changes")');
-  await page.waitForTimeout(900);
-
-  await page.goto(appUrl('#findings'));
-  await showAllFindings();
-  const badge = await page.$$eval('.finding-row', (ns) => {
-    const row = ns.find((r) => r.textContent.includes('Newest find'));
-    const pills = [...row.querySelectorAll('.pill')];
-    const p = pills[pills.length - 1];
-    return { text: p.textContent.trim(), color: getComputedStyle(p).color };
+  await page.click('button:text("+ New finding")');
+  await page.waitForSelector('.finding-form');
+  const labels = await page.$$eval('.form-side .segments-wrap .segment', (ns) => ns.map((n) => n.textContent));
+  assert(labels.join() === 'Reported,Triaged,Duplicate,Informative,Needs more info,N/A,Spam,Paid', labels.join());
+  assert(await page.textContent('.form-side .segments-wrap .is-on') === 'Reported', 'Reported must be the default');
+  await page.fill('.form-main input >> nth=0', 'Closed as N/A');
+  await page.click('.form-side .segment:text-is("N/A")');
+  await page.click('button:text("Create finding")');
+  await page.waitForSelector('.status-row .segment.is-on:text-is("N/A")');
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const f = (await repo.listFindings()).find((x) => x.title === 'Closed as N/A');
+    await repo.deleteFinding(f.id);
   });
-  assert(/Pending Program/.test(badge.text), `badge text: ${badge.text}`);
-  assert(badge.color !== 'rgb(255, 255, 255)', `badge not themed: ${badge.color}`);
+  await page.keyboard.press('Escape');
 });
 
-await check('statuses filter by Pending Program', async () => {
+await check('a finding with an old status keeps it, and can be filtered, until changed', async () => {
+  await setStatus('Newest find', 'pending');
   await page.goto(appUrl('#findings'));
   await page.reload();
   await showAllFindings();
   await page.selectOption('.filter-select >> nth=0', 'pending');
-  await page.waitForTimeout(300);
-  const rows = await page.$$eval('.finding-row', (ns) => ns.length);
-  assert(rows === 1, `expected one pending finding, got ${rows}`);
-  await page.selectOption('.filter-select >> nth=0', 'all');
+  await page.waitForTimeout(200);
+  assert(await page.$$eval('.finding-row', (ns) => ns.length) === 1, 'filter by the old status failed');
+  await page.click('.finding-title:text("Newest find")');
+  await page.waitForSelector('.status-row .segment.is-on:text-is("Pending Program")');
+  await page.click('button:text("Save changes")');
+  await page.waitForTimeout(500);
+  assert(await page.$('.status-row .is-on:text-is("Pending Program")'), 'saving changed the status');
+  await page.click('.status-row .segment:text-is("Triaged")');
+  await page.waitForSelector('.status-row .is-on:text-is("Triaged")');
+  assert(!(await page.$('.status-row .segment:text-is("Pending Program")')), 'the old status must be gone');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  const options = await page.$$eval('.filter-select >> nth=0', (ns) => [...ns[0].options].map((o) => o.value));
+  assert(!options.includes('pending'), 'an unused old status must leave the filter');
 });
 
 /* =============================================================== GOALS === */
@@ -1140,7 +1151,7 @@ await check('returning to the tab does not rebuild an open form', async () => {
 });
 
 await check('a quick status change survives saving a form with a draft', async () => {
-  await page.click('.quick-status button:text("→ Triaged")');
+  await page.click('.status-row .segment:text-is("Triaged")');
   await page.waitForTimeout(600);
   assert(await page.inputValue('.modal textarea') === 'half a thought finished', 'the draft was lost');
   await page.click('button:text("Save changes")');

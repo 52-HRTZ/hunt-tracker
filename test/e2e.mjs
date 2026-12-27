@@ -456,16 +456,16 @@ await check('a finding status change is persisted and recorded in history', asyn
   // Address the finding by title: row order depends on creation time.
   await app.click('.finding-title:text("Broken Access Control in Nutrition Hub")');
   await app.waitForSelector('.editor-wrap');
-  await app.click('.quick-status button:text("→ Confirmed")');
-  await expectToast(app, /Confirmed/);
+  await app.click('.status-row .segment:text-is("Needs more info")');
+  await expectToast(app, /Needs more info/);
   await app.waitForTimeout(300);
   const timeline = await app.textContent('.panel:has(h3:text("History"))');
   assert.match(timeline, /Status/);
-  assert.match(timeline, /Confirmed/);
+  assert.match(timeline, /Needs more info/);
 });
 
 await check('a bounty and Paid status update the money metrics', async () => {
-  await app.click('.quick-status button:text("→ Paid")');
+  await app.click('.status-row .segment:text-is("Paid")');
   await app.waitForTimeout(400);
   await app.fill('.editor-form .num-input', '500');
   await app.click('button:text("Save changes")');

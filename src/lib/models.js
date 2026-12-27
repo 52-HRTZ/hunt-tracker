@@ -23,34 +23,42 @@ export const DEFAULT_ACTIVITIES = [
   { id: 'study', label: 'Study', color: '#fbbf24', archived: false },
 ];
 
-/**
- * Finding lifecycle. `terminal` statuses stop the clock for time-to-* metrics.
- * `resolvedPositive` marks the outcomes that count as real signal.
- */
+/** What can happen to a report, as HackerOne names it. The first is the default. */
 export const FINDING_STATUSES = [
+  { id: 'reported', label: 'Reported', color: '#818cf8' },
+  { id: 'triaged', label: 'Triaged', color: '#fbbf24' },
+  { id: 'duplicate', label: 'Duplicate', color: '#d6a274' },
+  { id: 'informative', label: 'Informative', color: '#8b99ad' },
+  { id: 'needs-info', label: 'Needs more info', color: '#38bdf8' },
+  { id: 'na', label: 'N/A', color: '#f87171' },
+  { id: 'spam', label: 'Spam', color: '#e879f9' },
+  { id: 'paid', label: 'Paid', color: '#34d399' },
+];
+
+/**
+ * Statuses from before 2027. They can no longer be picked, but a finding saved
+ * with one keeps it until its owner picks another: calling a "New" finding
+ * "Reported" would claim a report that was never sent.
+ */
+export const OLD_STATUSES = [
   { id: 'new', label: 'New', color: '#94a3b8' },
   { id: 'testing', label: 'Testing', color: '#a78bfa' },
   { id: 'confirmed', label: 'Confirmed', color: '#38bdf8' },
-  { id: 'reported', label: 'Reported', color: '#818cf8' },
   { id: 'pending', label: 'Pending Program', color: '#2dd4bf' },
-  { id: 'triaged', label: 'Triaged', color: '#fbbf24' },
-  { id: 'paid', label: 'Paid', color: '#34d399', terminal: true, resolvedPositive: true },
-  { id: 'duplicate', label: 'Duplicate', color: '#f59e0b', terminal: true },
-  { id: 'informative', label: 'Informative', color: '#8b99ad', terminal: true },
-  { id: 'rejected', label: 'Rejected', color: '#f87171', terminal: true },
-  { id: 'closed', label: 'Closed', color: '#7c8aa0', terminal: true, resolvedPositive: true },
+  { id: 'rejected', label: 'Rejected', color: '#f87171' },
+  { id: 'closed', label: 'Closed', color: '#7c8aa0' },
 ];
 
-export const STATUS_BY_ID = Object.fromEntries(FINDING_STATUSES.map((s) => [s.id, s]));
+export const STATUS_BY_ID = Object.fromEntries([...FINDING_STATUSES, ...OLD_STATUSES].map((s) => [s.id, s]));
 
 /** Statuses that mean "this was submitted to the program". */
-export const REPORTED_STATUSES = ['reported', 'pending', 'triaged', 'paid', 'duplicate', 'informative', 'rejected', 'closed'];
+export const REPORTED_STATUSES = [...FINDING_STATUSES.map((s) => s.id), 'pending', 'rejected', 'closed'];
 
 /** Statuses that mean "the program accepted it as a real issue". */
 export const ACCEPTED_STATUSES = ['triaged', 'paid', 'closed'];
 
 /** Statuses that mean "the program returned a negative verdict". */
-export const REJECTED_STATUSES = ['duplicate', 'informative', 'rejected'];
+export const REJECTED_STATUSES = ['duplicate', 'informative', 'na', 'spam', 'rejected'];
 
 export const SEVERITIES = [
   { id: 'critical', label: 'Critical', color: '#f43f5e', weight: 4 },
@@ -148,7 +156,7 @@ export function makeSession(input = {}) {
 
 export function makeFinding(input = {}) {
   const now = Date.now();
-  const status = input.status ?? 'new';
+  const status = input.status || FINDING_STATUSES[0].id;
   return {
     id: input.id ?? newId('f_'),
     ref: input.ref ?? 0, // human-facing sequential number (#023)

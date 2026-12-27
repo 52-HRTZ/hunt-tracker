@@ -144,7 +144,9 @@ export function renderAnalytics(root, ctx) {
   const lc = lifecycle(findings);
   const lifecyclePanel = sectionCard('Finding Lifecycle (all time)',
     el('div', { class: 'mini-grid' },
-      statTile('Discovery → Report', coarseDuration(lc.avgTimeToReportMs), { sub: `${lc.counted.report} findings` }),
+      lc.counted.report
+        ? statTile('Discovery → Report', coarseDuration(lc.avgTimeToReportMs), { sub: `${lc.counted.report} findings` })
+        : null,
       statTile('Report → Triage', coarseDuration(lc.avgTimeToTriageMs), { sub: `${lc.counted.triage} findings` }),
       statTile('Triage → Payment', coarseDuration(lc.avgTimeToPaymentMs), { sub: `${lc.counted.payment} findings` }),
       statTile('Discovery → Paid', coarseDuration(lc.avgDiscoveryToPaidMs), { sub: `${lc.counted.discoveryToPaid} findings` })));
