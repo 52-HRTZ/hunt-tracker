@@ -25,7 +25,7 @@ import { closeEditor as closeSessionEditor } from './views/sessions.js';
 import { renderFindings, closeEditor as closeFindingEditor } from './views/findings.js';
 import { renderPrograms, closeEditor as closeProgramEditor } from './views/programs.js';
 import { renderGoals, closeEditor as closeGoalEditor } from './views/goals.js';
-import { renderData } from './views/data.js';
+import { renderSettings, openSettings, closeSettings } from './views/settings.js';
 
 const VIEWS = {
   dashboard: renderDashboard,
@@ -35,16 +35,15 @@ const VIEWS = {
   goals: renderGoals,
   year: renderYear,
   analytics: renderAnalytics,
-  data: renderData,
 };
 
 /**
  * Views that pin the page and scroll their own content pane. The others are
  * long pages of panels and scroll as a whole.
  */
-const FIXED_VIEWS = new Set(['findings', 'goals', 'programs', 'data']);
+const FIXED_VIEWS = new Set(['findings', 'goals', 'programs']);
 
-const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor, closeSessionEditor];
+const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor, closeSessionEditor, closeSettings];
 
 /** Close every view's dialog when the user moves to a different view. */
 function leaveView() {
@@ -179,6 +178,7 @@ function render() {
 
   try {
     renderer(root, ctx);
+    renderSettings(root, ctx);
   } catch (err) {
     // One bad view must not leave a blank page with no way back.
     clear(root).append(errorPanel(`the ${state.view} view`, err));
@@ -191,6 +191,11 @@ function render() {
 function applyHash() {
   const raw = location.hash.replace(/^#/, '');
   const [name, param] = raw.split('/');
+  // Settings is a dialog over the current page, not a page. #data is its old address.
+  if (name === 'settings' || name === 'data') {
+    showSettings(name === 'data' ? 'backup' : param);
+    return;
+  }
   // The Day page is now a panel on the Dashboard; old links still work.
   const view = name === 'day' ? 'dashboard' : name;
   if (view && VIEWS[view]) {
@@ -200,6 +205,13 @@ function applyHash() {
     state.param = next;
   }
   if (name === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
+  render();
+}
+
+function showSettings(tab) {
+  leaveView();
+  openSettings(tab);
+  history.replaceState(null, '', `#${state.view}${state.param ? `/${state.param}` : ''}`);
   render();
 }
 
@@ -282,6 +294,11 @@ async function boot() {
         else render();
       }
     }
+    if ('backupState' in changes && state.data) {
+      state.data.backup = { ...state.data.backup, ...changes.backupState.newValue };
+      if (isEditing()) state.stale = true;
+      else render();
+    }
     if (!('activeSession' in changes)) return;
     state.active = changes.activeSession.newValue ?? null;
     syncTimerChip();
@@ -299,6 +316,7 @@ $('#nav').addEventListener('click', (event) => {
 });
 
 $('#privacy-toggle').addEventListener('click', togglePrivacy);
+$('#settings-open').addEventListener('click', () => showSettings());
 
 window.addEventListener('hashchange', applyHash);
 

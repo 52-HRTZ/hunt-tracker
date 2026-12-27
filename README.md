@@ -41,7 +41,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Update a status or bounty | Dashboard → Findings → click the finding |
 | See a day's sessions | Dashboard → Sessions |
 | Every breakdown | Analytics |
-| Backups | Dashboard → Data |
+| Settings, activities, backup and CSV | ⚙ at the top of every page |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a
 glance whether the clock is going.
@@ -103,12 +103,16 @@ Focused Time but not `$/Hunting Hour`, which divides by all other time.
 
 ## Backups
 
-`Data` page → **Export JSON** is a lossless full backup that imports back
-exactly. CSV exports (sessions, findings, history, programs, daily rollup) are
-for spreadsheets and for feeding a report generator later.
+A full backup is saved to `Downloads/Bug Hunt Tracker` every 7 days while Chrome
+is open; this is what the `downloads` permission is for. The file is not
+encrypted. ⚙ → **Backup & export** turns it off, saves one right away, and
+exports CSV by type and period. The Dashboard shows a reminder after 10 days
+without a backup.
 
 Import **replaces** all local data rather than merging — merging two histories
-would duplicate sessions and quietly corrupt every time-based metric.
+would duplicate sessions and quietly corrupt every time-based metric. It shows
+what you have next to what the file holds first, changes nothing if it fails,
+and can be undone for 24 hours. So can erasing everything.
 
 > This data exists in one browser profile. Clearing site data or losing the
 > profile loses the history. Export regularly.
@@ -141,14 +145,15 @@ src/lib/store.js              chrome.storage: running timer, last-used picks
 src/lib/repo.js               domain operations (the UI's only data API)
 src/lib/analytics.js          pure aggregation engine
 src/lib/backup.js             JSON/CSV export, JSON import
+src/lib/autobackup.js         the weekly backup file and its reminder
 src/background/service-worker.js   badge only; not the timekeeper
 src/popup/                    the START/STOP hot path
-src/app/                      dashboard, study, findings, programs, goals, year, analytics, data
+src/app/                      dashboard, study, findings, programs, goals, year, analytics, settings
 ```
 
 ## Limitations (V1)
 
 - Single browser profile; no sync between machines (export/import is the bridge).
-- Exchange rates are typed by hand (Data → Settings) and apply to all dates.
+- Exchange rates are typed by hand (⚙ → General) and apply to all dates.
   Amounts in a currency without a rate are left out of totals, and the page says so.
 - No idle detection: if you forget to press STOP, the session runs until you do.

@@ -199,7 +199,7 @@ export function currencyNote(findings, { from, to }, options) {
   if (!missing.length) return null;
   return el('div', { class: 'currency-note' },
     `Not included in these totals: ${missing.map((m) => money(m.amount, m.currency)).join(' + ')}. `,
-    el('a', { href: '#data' }, 'Set an exchange rate'));
+    el('a', { href: '#settings/general' }, 'Set an exchange rate'));
 }
 
 /** A headline number with a caption, and an optional sub-line. */

@@ -12,6 +12,7 @@
 const KEY_ACTIVE = 'activeSession';
 const KEY_PREFS = 'prefs';
 const KEY_LAST_SAVED = 'lastSavedSession';
+const KEY_BACKUP = 'backupState';
 
 const DEFAULT_PREFS = {
   lastProgramId: null,
@@ -64,6 +65,23 @@ export async function getPrefs() {
 export async function setPrefs(patch) {
   const next = { ...(await getPrefs()), ...patch };
   await area().set({ [KEY_PREFS]: next });
+  return next;
+}
+
+/* ---------------------------------------------------------------- backup -- */
+
+/**
+ * When the last backup file was saved, and how the weekly one is doing. Kept
+ * out of the database so importing or erasing data does not reset it.
+ * Shape: { auto, lastAt, lastKind, triedAt, pendingId, error }
+ */
+export async function getBackupState() {
+  return { auto: true, ...(await readKey(KEY_BACKUP, {})) };
+}
+
+export async function setBackupState(patch) {
+  const next = { ...(await getBackupState()), ...patch };
+  await area().set({ [KEY_BACKUP]: next });
   return next;
 }
 

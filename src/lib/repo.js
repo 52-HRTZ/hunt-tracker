@@ -368,7 +368,7 @@ export function severityLabel(id) {
 
 /** Everything the dashboard needs, in one round trip. */
 export async function loadAll() {
-  const [programs, sessions, findings, history, goals, settings, prefs, active] = await Promise.all([
+  const [programs, sessions, findings, history, goals, settings, prefs, active, backup, undo] = await Promise.all([
     listPrograms(),
     listSessions(),
     listFindings(),
@@ -377,6 +377,10 @@ export async function loadAll() {
     db.getSettings(),
     store.getPrefs(),
     store.getActiveSession(),
+    store.getBackupState(),
+    db.getUndoInfo(),
   ]);
-  return { programs, sessions, findings, history, goals, settings, prefs, active, today: dateKey() };
+  return {
+    programs, sessions, findings, history, goals, settings, prefs, active, backup, undo, today: dateKey(),
+  };
 }

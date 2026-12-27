@@ -275,11 +275,94 @@ export async function deleteFindingCascade(findingId) {
   await done;
 }
 
-/** Reset everything (used by Settings -> Erase all data, and by JSON import). */
-export async function wipeAll() {
+/* ------------------------------------------------- replace all, and undo -- */
+
+const ALL_STORES = Object.values(STORE);
+const UNDO_INFO = 'undoInfo';
+const undoKey = (at) => `undo:${at}`;
+const isUndoRow = (row) => row.key === UNDO_INFO || String(row.key).startsWith('undo:');
+
+/** How long replaced or erased data can be brought back. */
+export const UNDO_MS = 24 * 3600000;
+const UNDO_KEEP = 3;
+
+/** Run `work` in one transaction over every store; any error leaves the data as it was. */
+async function atomically(work) {
   const db = await openDB();
-  const names = [STORE.PROGRAMS, STORE.SESSIONS, STORE.FINDINGS, STORE.HISTORY, STORE.META, STORE.GOALS];
-  const { t, done } = tx(db, names, 'readwrite');
-  for (const n of names) t.objectStore(n).clear();
-  await done;
+  const { t, done } = tx(db, ALL_STORES, 'readwrite');
+  done.catch(() => {}); // reported below, through whichever error came first
+  try {
+    const result = await work((name) => t.objectStore(name));
+    await done;
+    return result;
+  } catch (err) {
+    try { t.abort(); } catch { /* already aborted */ }
+    throw err;
+  }
+}
+
+/**
+ * Swap everything stored for `rows` ({ store: [row] }), keeping what was there
+ * for a day so it can be undone. Used by import and by "erase all data".
+ */
+export function replaceAll(rows, reason, now = Date.now()) {
+  return atomically(async (store) => {
+    const before = {};
+    for (const name of ALL_STORES) before[name] = await reqAsPromise(store(name).getAll());
+    const undoRows = before[STORE.META].filter(isUndoRow);
+    before[STORE.META] = before[STORE.META].filter((row) => !isUndoRow(row));
+
+    for (const name of ALL_STORES) {
+      store(name).clear();
+      for (const row of rows[name] ?? []) store(name).put(row);
+    }
+
+    let info = (undoRows.find((row) => row.key === UNDO_INFO)?.value ?? []).filter((u) => now - u.at < UNDO_MS);
+    const hadData = ALL_STORES.some((name) => name !== STORE.META && before[name].length);
+    if (hadData) {
+      // Two swaps in the same millisecond must not share a key.
+      const at = info.length ? Math.max(now, info[info.length - 1].at + 1) : now;
+      info = [...info, {
+        at, reason, sessions: before[STORE.SESSIONS].length, findings: before[STORE.FINDINGS].length,
+      }].slice(-UNDO_KEEP);
+      undoRows.push({ key: undoKey(at), value: before });
+    }
+    const kept = new Set(info.map((u) => undoKey(u.at)));
+    for (const row of undoRows) if (kept.has(row.key)) store(STORE.META).put(row);
+    if (info.length) store(STORE.META).put({ key: UNDO_INFO, value: info });
+  });
+}
+
+/** What can still be undone, oldest first: [{ at, reason, sessions, findings }]. */
+export async function getUndoInfo(now = Date.now()) {
+  return (await getMeta(UNDO_INFO, [])).filter((u) => now - u.at < UNDO_MS);
+}
+
+/** Bring back the data from before the latest import or erase. */
+export function undoReplace(now = Date.now()) {
+  return atomically(async (store) => {
+    const meta = await reqAsPromise(store(STORE.META).getAll());
+    const info = (meta.find((row) => row.key === UNDO_INFO)?.value ?? []).filter((u) => now - u.at < UNDO_MS);
+    const last = info.pop();
+    const saved = last && meta.find((row) => row.key === undoKey(last.at))?.value;
+    if (!saved) throw new Error('There is nothing left to undo');
+    for (const name of ALL_STORES) {
+      store(name).clear();
+      for (const row of saved[name] ?? []) store(name).put(row);
+    }
+    const kept = new Set(info.map((u) => undoKey(u.at)));
+    for (const row of meta) if (kept.has(row.key)) store(STORE.META).put(row);
+    if (info.length) store(STORE.META).put({ key: UNDO_INFO, value: info });
+    return last;
+  });
+}
+
+/** Delete undo copies: the expired ones, or every one with `all`. */
+export async function dropUndo({ all = false, now = Date.now() } = {}) {
+  const stored = await getMeta(UNDO_INFO, []);
+  const info = all ? [] : stored.filter((u) => now - u.at < UNDO_MS);
+  if (info.length === stored.length) return;
+  for (const u of stored) if (!info.includes(u)) await remove(STORE.META, undoKey(u.at));
+  if (info.length) await setMeta(UNDO_INFO, info);
+  else await remove(STORE.META, UNDO_INFO);
 }

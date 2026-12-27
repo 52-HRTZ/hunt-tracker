@@ -10,6 +10,8 @@ import {
   shiftPeriod, goalStatus, todayShare, rollGoals, suggestTarget, goalHistory,
 } from '../src/lib/goals.js';
 import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
+import { isBackupDue, daysWithoutBackup } from '../src/lib/autobackup.js';
+import { BACKUP_KIND, buildCsv, readBackup } from '../src/lib/backup.js';
 import { makeSession, makeGoal, makeFinding, makeProgram, VULN_GROUPS, VULN_TYPES } from '../src/lib/models.js';
 
 const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -276,4 +278,38 @@ test('goal history has a row per measure and counts only finished months', () =>
   assert.deepEqual([months[0], months[11], rows.length], ['2026-07', '2027-06', 1]);
   assert.deepEqual(rows[0].cells.slice(9).map((c) => c.state), ['reached', 'missed', 'behind']);
   assert.deepEqual([rows[0].reached, rows[0].closed], [1, 2]);
+});
+
+test('a backup is due weekly, and a failed try waits a day', () => {
+  const now = at(2027, 3, 20);
+  const ago = (days) => now - days * 86400000;
+  assert.equal(isBackupDue({ auto: true }, now), true);
+  assert.equal(isBackupDue({ auto: false }, now), false);
+  assert.equal(isBackupDue({ auto: true, lastAt: ago(6) }, now), false);
+  assert.equal(isBackupDue({ auto: true, lastAt: ago(8) }, now), true);
+  assert.equal(isBackupDue({ auto: true, lastAt: ago(8), triedAt: ago(0.5) }, now), false);
+
+  const data = { sessions: [session(at(2027, 3, 1), 60)], findings: [] };
+  assert.equal(daysWithoutBackup({}, data, now), 19, 'with no backup, count from the first entry');
+  assert.equal(daysWithoutBackup({ lastAt: ago(3) }, data, now), 3);
+  assert.equal(daysWithoutBackup({}, { sessions: [], findings: [] }, now), 0);
+});
+
+test('a backup file is checked before it is imported', () => {
+  const file = { kind: BACKUP_KIND, schemaVersion: 1, exportedAt: '2027-03-01T10:00:00Z', data: { sessions: [session(at(2027, 2, 1), 90)] } };
+  const read = readBackup(file);
+  assert.equal(read.counts.sessions, 1);
+  assert.equal(read.counts.focusedMs, 90 * 60000);
+  assert.deepEqual(read.data.goals, [], 'older files have no goals');
+  assert.throws(() => readBackup({ ...file, data: { sessions: [{}] } }), /"sessions" is malformed/);
+  assert.throws(() => readBackup({ ...file, schemaVersion: 99 }), /newer version/);
+});
+
+test('CSV export keeps to the chosen period', () => {
+  const sessions = [session(at(2027, 1, 31, 10), 60), session(at(2027, 2, 1, 10), 60), session(at(2027, 4, 1, 10), 60)];
+  const data = { programs: [], sessions, findings: [], moneyFindings: [], history: [] };
+  assert.equal(buildCsv('sessions', '2027-02', data).count, 1);
+  assert.equal(buildCsv('sessions', '2027-Q1', data).count, 2);
+  assert.equal(buildCsv('sessions', null, data).count, 3);
+  assert.equal(buildCsv('sessions', '2027-02', data).filename, 'sessions-2027-02.csv');
 });

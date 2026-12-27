@@ -5,7 +5,8 @@
  */
 
 import * as db from './db.js';
-import { SCHEMA_VERSION } from './models.js';
+import { dailySeries, monthRange } from './analytics.js';
+import { DEFAULT_SETTINGS, SCHEMA_VERSION } from './models.js';
 import { dateKey, formatDuration, formatTimeOfDay } from './time.js';
 
 export const BACKUP_KIND = 'bug-hunt-tracker-backup';
@@ -34,39 +35,64 @@ export async function buildBackup() {
 }
 
 /**
- * Replace all local data with a backup file's contents.
- * Deliberately destructive and all-or-nothing: merging two histories would
- * silently duplicate sessions, which corrupts every time-based metric.
+ * Check a backup file before anything is touched. Returns its data, the counts
+ * and when it was made; throws a readable error when it cannot be imported.
  */
-export async function restoreBackup(payload) {
+export function readBackup(payload) {
   if (!payload || typeof payload !== 'object') throw new Error('File is not valid JSON');
   if (payload.kind !== BACKUP_KIND) throw new Error('Not a Bug Hunt Tracker backup file');
   if (Number(payload.schemaVersion) > SCHEMA_VERSION) {
     throw new Error(`Backup was made by a newer version (schema ${payload.schemaVersion}). Update the extension first.`);
   }
-  const d = payload.data ?? {};
-  for (const key of ['programs', 'sessions', 'findings', 'history']) {
-    if (d[key] != null && !Array.isArray(d[key])) throw new Error(`Backup field "${key}" is malformed`);
+  const data = { ...payload.data };
+  for (const key of ['programs', 'sessions', 'findings', 'history', 'goals']) {
+    data[key] ??= [];
+    if (!Array.isArray(data[key]) || data[key].some((row) => !row || typeof row.id !== 'string')) {
+      throw new Error(`Backup field "${key}" is malformed`);
+    }
   }
+  const madeAt = Date.parse(payload.exportedAt);
+  return { data, counts: dataCounts(data), madeAt: Number.isFinite(madeAt) ? madeAt : null };
+}
 
-  await db.wipeAll();
-  await db.putMany(db.STORE.PROGRAMS, d.programs ?? []);
-  await db.putMany(db.STORE.SESSIONS, d.sessions ?? []);
-  await db.putMany(db.STORE.FINDINGS, d.findings ?? []);
-  await db.putMany(db.STORE.HISTORY, d.history ?? []);
-  await db.putMany(db.STORE.GOALS, d.goals ?? []);
-  if (d.settings) await db.saveSettings(d.settings);
-
-  // Keep issuing finding numbers above anything already present, so a restored
-  // database cannot mint a #23 that collides with an existing #23.
-  const maxRef = (d.findings ?? []).reduce((m, f) => Math.max(m, f.ref | 0), 0);
-  await db.setMeta('findingRefCounter', Math.max(maxRef, d.findingRefCounter | 0));
-
-  return payload.counts ?? {
-    programs: (d.programs ?? []).length, sessions: (d.sessions ?? []).length,
-    findings: (d.findings ?? []).length, history: (d.history ?? []).length,
+/** The numbers that let someone tell two copies of their data apart. */
+export function dataCounts({ programs = [], sessions = [], findings = [], history = [], goals = [] }) {
+  const last = sessions.reduce((m, s) => Math.max(m, s.startTime || 0),
+    findings.reduce((m, f) => Math.max(m, f.createdAt || 0), 0));
+  return {
+    programs: programs.length, sessions: sessions.length, findings: findings.length,
+    history: history.length, goals: goals.length,
+    focusedMs: sessions.reduce((sum, s) => sum + (s.durationMs || 0), 0),
+    lastEntryAt: last || null,
   };
 }
+
+/**
+ * Replace all local data with a backup file's contents.
+ * All-or-nothing: merging two histories would silently duplicate sessions,
+ * which corrupts every time-based metric. If any row cannot be stored, the
+ * data that was there stays.
+ */
+export async function restoreBackup(payload) {
+  const { data, counts } = readBackup(payload);
+  // Keep issuing finding numbers above anything already present, so a restored
+  // database cannot mint a #23 that collides with an existing #23.
+  const maxRef = data.findings.reduce((m, f) => Math.max(m, f.ref | 0), 0);
+  const meta = [{ key: 'findingRefCounter', value: Math.max(maxRef, data.findingRefCounter | 0) }];
+  if (data.settings) meta.push({ key: 'settings', value: { ...DEFAULT_SETTINGS, ...data.settings } });
+
+  await db.replaceAll({
+    [db.STORE.PROGRAMS]: data.programs,
+    [db.STORE.SESSIONS]: data.sessions,
+    [db.STORE.FINDINGS]: data.findings,
+    [db.STORE.HISTORY]: data.history,
+    [db.STORE.GOALS]: data.goals,
+    [db.STORE.META]: meta,
+  }, 'import');
+  return counts;
+}
+
+export const eraseAll = () => db.replaceAll({}, 'erase');
 
 /* ------------------------------------------------------------------ CSV -- */
 
@@ -157,6 +183,45 @@ export function dailyCsv(dailyRows) {
     d.sessions, d.findings, d.bounty,
   ]);
   return toCsv(['date', 'focused_hours', 'focused_human', 'sessions', 'findings', 'bounty_paid'], rows);
+}
+
+export const CSV_KINDS = [
+  { id: 'sessions', label: 'Sessions' },
+  { id: 'findings', label: 'Findings' },
+  { id: 'daily', label: 'Daily totals', title: 'One row per day: hours, sessions, findings and bounty paid' },
+  { id: 'history', label: 'Status changes', title: 'Every recorded change to a finding' },
+  { id: 'programs', label: 'Programs' },
+];
+
+/**
+ * One CSV for one period: a month, quarter or year key, or null for all time.
+ * Findings are picked by the day they were created. Programs have no date.
+ */
+export function buildCsv(kind, period, { programs, sessions, findings, moneyFindings, history }) {
+  const range = period ? monthRange(period) : { from: 0, to: Infinity };
+  const within = (ts) => ts >= range.from && ts < range.to;
+  const named = (count, text) => ({
+    count, text, filename: `${kind}-${kind !== 'programs' && period ? period : stamp()}.csv`,
+  });
+  if (kind === 'programs') return named(programs.length, programsCsv(programs));
+  if (kind === 'findings') {
+    const rows = findings.filter((f) => within(f.createdAt));
+    return named(rows.length, findingsCsv(rows, programs));
+  }
+  if (kind === 'history') {
+    const rows = history.filter((h) => within(h.timestamp));
+    return named(rows.length, historyCsv(rows, findings));
+  }
+  if (kind === 'daily') {
+    const first = [...sessions.map((s) => s.startTime), ...findings.map((f) => f.createdAt)]
+      .reduce((m, ts) => Math.min(m, ts), Infinity);
+    const from = Math.max(range.from, first);
+    const to = Math.min(range.to - 1, Date.now());
+    const rows = from <= to ? dailySeries(sessions, moneyFindings, dateKey(from), dateKey(to)) : [];
+    return named(rows.length, dailyCsv(rows));
+  }
+  const rows = sessions.filter((s) => within(s.startTime));
+  return named(rows.length, sessionsCsv(rows, programs));
 }
 
 /* ------------------------------------------------------------- download -- */

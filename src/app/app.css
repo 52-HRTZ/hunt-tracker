@@ -403,17 +403,57 @@
 .timeline-date { font-size: 11.5px; }
 .timeline-field { color: var(--text-dim); font-weight: 600; }
 
-/* ------------------------------------------------------------------ data -- */
+/* -------------------------------------------------------------- settings -- */
 
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .btn-row input { width: auto; min-width: 170px; }
 .para { font-size: 12.5px; margin: 0 0 12px; line-height: 1.6; }
+.tone-warn { color: var(--warn); }
 
-.act-swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; }
+/* Tall enough that switching tabs does not make the dialog jump. */
+.settings-body { min-height: min(470px, 60vh); }
+.settings-tabs {
+  display: flex; gap: 2px; padding: 3px; margin-bottom: 18px;
+  background: var(--bg-input); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+}
+.settings-tabs .period-btn { flex: 1; }
+.settings-blocks { display: flex; flex-direction: column; gap: 22px; }
+.settings-block { display: flex; flex-direction: column; gap: 10px; }
+.settings-block h4 { font-size: 13px; font-weight: 650; }
+.settings-block .field, .settings-block .para { margin-bottom: 0; }
+.settings-blocks .hint { margin: 3px 0 0; }
+.settings-line { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-size: 13px; }
+.settings-block .settings-line + .settings-line { padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.settings-line .btn-row { flex: 0 0 auto; }
+.settings-line .segment { min-width: 52px; }
+.csv-line select { max-width: 220px; }
 
+.activity-chips, .swatches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.activity-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 13px; border-radius: 999px; font-size: 12.5px; background: var(--bg-input);
+}
+.activity-chip.is-on { border-color: var(--tone, var(--accent)); }
+.activity-chip.is-hidden { opacity: 0.6; }
+.activity-chip.is-new { border-style: dashed; color: var(--text-dim); background: transparent; }
+.act-swatch { width: 9px; height: 9px; border-radius: 50%; background: var(--tone); }
+.swatch { width: 24px; height: 24px; padding: 0; border: 2px solid transparent; border-radius: 50%; }
+.swatch.is-on { border-color: var(--text); }
+.swatches input[type="color"] { width: 38px; height: 26px; padding: 2px; }
+
+.undo-strip, .backup-reminder {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 14px; font-size: 13px;
+  border: 1px solid rgba(251, 191, 36, 0.3); border-radius: var(--radius-sm); background: rgba(251, 191, 36, 0.07);
+}
+.undo-strip { justify-content: space-between; }
+.backup-reminder > span { flex: 1; }
+.backup-reminder a { font-size: 12.5px; }
+
+.erase summary { cursor: pointer; font-size: 12.5px; color: var(--text-mute); }
 .danger-zone {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  margin-top: 6px; padding: 12px 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  margin-top: 10px; padding: 12px 14px;
   border: 1px solid #3d1c1c; border-radius: var(--radius-sm); background: #170e10;
 }
 
@@ -522,9 +562,6 @@
 .modal-body .editor-wrap { display: flex; flex-direction: column; gap: 14px; }
 .modal-body .panel { padding: 12px 13px 13px; }
 .modal-body .editor-form .field:last-of-type { margin-bottom: 0; }
-
-/* The Data view is one scrolling column of panels. */
-.data-pane { display: flex; flex-direction: column; gap: 16px; flex: 1; }
 
 /* Two charts stack in the right-hand column; each scrolls on its own. */
 .chart-stack { display: flex; flex-direction: column; gap: 16px; min-height: 0; }

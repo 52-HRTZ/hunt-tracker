@@ -16,6 +16,7 @@ import {
 } from '../../lib/time.js';
 import { monthKeyOf } from '../../lib/models.js';
 import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
+import { backupReminder } from './settings.js';
 import { goalCard, renderGoalDialog } from './goals.js';
 
 export function renderDashboard(root, ctx) {
@@ -54,6 +55,7 @@ export function renderDashboard(root, ctx) {
           range.label,
           streak > 1 ? el('span', { class: 'streak-badge' }, `🔥 ${streak} day streak`) : null)),
       periodBar(ctx)),
+    backupReminder(ctx),
     timerBar(ctx),
     kpis,
     currencyNote(findings, range),

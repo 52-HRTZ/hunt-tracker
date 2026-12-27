@@ -252,7 +252,7 @@ await check('a finding is created from the popup with no bounty required', async
 await check('a multi-day backup imports cleanly', async () => {
   const app = await session.ctx.newPage();
   await app.goto(appUrl(session.id, '#data'));
-  await app.waitForSelector('.view-head');
+  await app.waitForSelector('.settings-block');
 
   const counts = await app.evaluate(async () => {
     const { restoreBackup } = await import('./../lib/backup.js');
@@ -533,7 +533,7 @@ await check('a program in use cannot be silently deleted', async () => {
 
 await check('the JSON export round-trips losslessly', async () => {
   await app.goto(appUrl(session.id, '#data'));
-  await app.waitForSelector('.view-head');
+  await app.waitForSelector('.settings-block');
   const ok = await app.evaluate(async () => {
     const { buildBackup, restoreBackup } = await import('./../lib/backup.js');
     const before = await buildBackup();
@@ -576,9 +576,11 @@ await check('CSV export escapes commas and quotes', async () => {
   assert.match(csv.split('\r\n')[0], /^ref,id,title/);
 });
 
-await check('the data page reports what is stored', async () => {
-  const text = await app.textContent('.panel:has(h3:text("Export & Backup"))');
-  assert.match(text, /\d+ programs · \d+ sessions · \d+ findings/);
+await check('CSV export says how many rows a choice holds', async () => {
+  const line = '.csv-line';
+  assert.match(await app.textContent(line), /Download \d+ rows/);
+  await app.click('.segment:text("Programs")');
+  assert.equal(await app.isDisabled(`${line} select`), true, 'programs have no date to filter by');
 });
 
 /* 10. Persistence across a restart ----------------------------------------- */

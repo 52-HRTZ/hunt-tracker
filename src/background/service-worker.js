@@ -1,8 +1,8 @@
 /**
  * MV3 service worker.
  *
- * It owns exactly one job: keeping the toolbar badge in sync with the running
- * timer. It is NOT the timekeeper — the elapsed time is always recomputed from
+ * It has two jobs: keeping the toolbar badge in sync with the running timer,
+ * and saving the weekly backup file. It is NOT the timekeeper — the elapsed time is always recomputed from
  * the persisted `startTime`, so it does not matter that Chrome suspends this
  * worker every ~30 seconds of idleness, nor that the browser was restarted.
  * chrome.alarms wakes it back up to refresh the badge.
@@ -10,9 +10,11 @@
 
 import { getActiveSession } from '../lib/store.js';
 import { formatBadge } from '../lib/time.js';
-import { getSettings } from '../lib/db.js';
+import { getSettings, dropUndo } from '../lib/db.js';
+import { runAutoBackup, settleDownload } from '../lib/autobackup.js';
 
 const TICK_ALARM = 'timer-tick';
+const UPKEEP_ALARM = 'upkeep';
 const BADGE_COLOR = '#16a34a';
 
 async function refreshBadge() {
@@ -41,6 +43,21 @@ async function ensureAlarm() {
   if (!existing) chrome.alarms.create(TICK_ALARM, { periodInMinutes: 1 });
 }
 
+/** Hourly: save the weekly backup when it is due and drop expired undo copies. */
+async function upkeep() {
+  try {
+    await dropUndo();
+    await runAutoBackup();
+  } catch (err) {
+    console.warn('[bug-hunt-tracker] upkeep failed', err);
+  }
+}
+
+async function ensureUpkeepAlarm() {
+  if (await chrome.alarms.get(UPKEEP_ALARM)) return;
+  chrome.alarms.create(UPKEEP_ALARM, { delayInMinutes: 1, periodInMinutes: 60 });
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   // Touch settings so the defaults (activities, currency) exist from first run
   // and the popup never has to render an empty activity list.
@@ -56,13 +73,25 @@ chrome.runtime.onStartup.addListener(refreshBadge);
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === TICK_ALARM) refreshBadge();
+  if (alarm.name === UPKEEP_ALARM) upkeep();
 });
 
 // The popup writes the running session to storage; this keeps the badge in
 // step the instant START or STOP is pressed rather than on the next minute.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && 'activeSession' in changes) refreshBadge();
+  if (area !== 'local') return;
+  if ('activeSession' in changes) refreshBadge();
+  // Switched back on: do not wait for the next hour.
+  const backup = changes.backupState;
+  if (backup?.newValue?.auto && backup.oldValue?.auto === false) upkeep();
+});
+
+chrome.downloads.onChanged.addListener(({ id, state }) => {
+  if (state && state.current !== 'in_progress') {
+    settleDownload(id).catch((err) => console.warn('[bug-hunt-tracker] backup check failed', err));
+  }
 });
 
 // Also run on every cold start of the worker itself.
 refreshBadge();
+ensureUpkeepAlarm();

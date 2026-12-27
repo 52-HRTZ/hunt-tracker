@@ -1016,7 +1016,7 @@ await check('the page never scrolls — only the inner pane does', async () => {
     await page.setViewportSize({ width: w, height: h });
     for (const [hash, sel] of [
       ['#findings', '.finding-row'], ['#goals', '.goal-row'],
-      ['#programs', '.program-card'], ['#data', '.panel'],
+      ['#programs', '.program-card'],
     ]) {
       await page.goto(appUrl(hash));
       await page.reload();
@@ -1455,14 +1455,100 @@ await check('other currencies stay out of totals until a rate is set', async () 
     (n) => Number(n.textContent.replace(/[^\d.]/g, '')));
   const before = await bounty();
   assert(/€100/.test(await page.textContent('.currency-note')), 'the left-out amount must be stated');
-  await page.goto(appUrl('#data'));
+  await page.goto(appUrl('#settings'));
   await page.fill('.field:has(label:text("1 EUR in USD")) input', '1.5');
   await page.keyboard.press('Tab');
   await page.waitForTimeout(500);
-  await page.goto(appUrl('#dashboard'));
-  await page.waitForSelector('.hero-grid');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.modal', { state: 'detached' });
   assert(await bounty() === before + 150, `expected ${before + 150}, got ${await bounty()}`);
   assert(!(await page.$('.currency-note')), 'the note should be gone');
+});
+
+/* ------------------------------------------------- settings and backups -- */
+
+await check('activities are edited from their chips', async () => {
+  await page.goto(appUrl('#settings/activities'));
+  await page.click('.activity-chip:has-text("Recon")');
+  await page.fill('.settings-block input[type="text"]', 'Recon X');
+  await page.click('.swatch >> nth=2');
+  await page.click('.settings-block button:text-is("Save")');
+  await page.waitForSelector('.activity-chip:has-text("Recon X")');
+  const saved = await page.evaluate(async () => (await (await import('./../lib/db.js')).getSettings())
+    .activities.find((a) => a.id === 'recon'));
+  assert(saved.label === 'Recon X' && saved.color === '#a3e635', JSON.stringify(saved));
+});
+
+await check('importing previews first, and can be undone', async () => {
+  await page.click('.settings-tabs button:text("Backup")');
+  const counts = () => page.evaluate(async () => (await (await import('./../lib/backup.js')).buildBackup()).counts);
+  const before = await counts();
+  const payload = await page.evaluate(async () => {
+    const b = await (await import('./../lib/backup.js')).buildBackup();
+    b.data.sessions = b.data.sessions.slice(0, 1);
+    return JSON.stringify(b);
+  });
+  const pick = (buffer) => page.setInputFiles('input[type="file"]', { name: 'old.json', mimeType: 'application/json', buffer: Buffer.from(buffer) });
+  await pick(payload);
+  await page.waitForSelector('.settings-block:has-text("Import this backup?")');
+  assert((await counts()).sessions === before.sessions, 'picking a file must not import it');
+  assert(/older or smaller/.test(await page.textContent('.settings-body')), 'a smaller backup must be pointed out');
+  await page.click('button:text("Replace my data")');
+  await page.waitForSelector('.undo-strip');
+  assert((await counts()).sessions === 1, 'import did not replace the sessions');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.undo-strip button:text-is("Undo")');
+  await page.waitForSelector('.undo-strip', { state: 'detached' });
+  assert(JSON.stringify(await counts()) === JSON.stringify(before), 'undo did not bring everything back');
+});
+
+await check('an import that fails halfway changes nothing', async () => {
+  const r = await page.evaluate(async () => {
+    const { buildBackup } = await import('./../lib/backup.js');
+    const { replaceAll } = await import('./../lib/db.js');
+    const before = JSON.stringify((await buildBackup()).data);
+    let message = null;
+    // A row the database cannot store, after good ones.
+    try { await replaceAll({ sessions: [{ id: 'a' }], goals: [{ nope: 1 }] }, 'import'); } catch (e) { message = e.message; }
+    return { message, same: before === JSON.stringify((await buildBackup()).data) };
+  });
+  assert(r.message && r.same, JSON.stringify(r));
+});
+
+await check('erasing needs the word typed, and can be undone', async () => {
+  await page.click('.erase summary');
+  const erase = '.erase button';
+  assert(await page.isDisabled(erase), 'erase must start disabled');
+  await page.fill('.erase input', 'erase');
+  await page.click(erase);
+  await page.waitForSelector('.undo-strip:has-text("erased")');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.undo-strip button:text-is("Undo")');
+  await page.waitForSelector('.undo-strip', { state: 'detached' });
+  await page.keyboard.press('Escape');
+});
+
+await check('the dashboard asks for a backup only when one is overdue', async () => {
+  const set = (days) => page.evaluate((d) => import('./../lib/store.js')
+    .then((s) => s.setBackupState({ auto: false, lastAt: Date.now() - d * 86400000 })), days);
+  await set(12);
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  assert(/12 days ago/.test(await page.textContent('.backup-reminder')), 'reminder missing');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('.backup-reminder button')]);
+  assert(/^bug-hunt-tracker-\d{8}\.json$/.test(file.suggestedFilename()), file.suggestedFilename());
+  await page.waitForSelector('.backup-reminder', { state: 'detached' });
+});
+
+await check('the weekly backup saves a file once it is due', async () => {
+  await page.evaluate(() => import('./../lib/store.js').then((s) => s.setBackupState({ auto: false, lastAt: 1, triedAt: null })));
+  // Switching it on is what makes the worker look right away.
+  await page.evaluate(() => import('./../lib/store.js').then((s) => s.setBackupState({ auto: true })));
+  const state = await page.waitForFunction(async () => {
+    const s = await (await import('./../lib/store.js')).getBackupState();
+    return s.lastKind === 'auto' || s.error ? s : null;
+  }, null, { timeout: 10000 }).then((h) => h.jsonValue());
+  assert(!state.error && state.lastAt > Date.now() - 20000, JSON.stringify(state));
 });
 
 /* ------------------------------------------------------------ integrity -- */
@@ -1477,7 +1563,8 @@ await check('every view still renders', async () => {
     ['#findings', '.finding-row', 'Findings'],
     ['#programs', '.program-card', 'Programs'],
     ['#goals', '.view-head', 'Goals'],
-    ['#data', '.panel', 'Data'],
+    ['#settings', '.settings-block', 'Settings'],
+    ['#data', '.settings-block', 'Data (old link)'],
   ]) {
     await page.goto(appUrl(hash));
     await page.waitForSelector(sel, { timeout: 10000 }).catch(() => { throw new Error(`${label} did not render`); });
