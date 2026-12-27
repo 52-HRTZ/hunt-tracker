@@ -7,14 +7,14 @@
  */
 
 import {
-  el, sectionCard, table, money, num, pill, toast, reportError, coarseDuration,
-  combobox, modal, programLabel, numberInput,
+  el, clear, sectionCard, table, money, num, pill, toast, reportError, coarseDuration,
+  combobox, modal, programLabel, numberInput, findingTitle, isPrivate, MASK,
 } from '../ui.js';
 import {
   FINDING_STATUSES, SEVERITIES, VULN_TYPES, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
 import { formatDayLong, formatDayShort, dateKey, parseDateInput } from '../../lib/time.js';
-import { reportedAt, triagedAt, paidAtOf } from '../../lib/analytics.js';
+import { reportedAt, triagedAt, paidAtOf, sumMoney } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
 import { bindDraftForm } from '../../lib/drafts.js';
 
@@ -33,7 +33,7 @@ const FIELD_LABELS = {
 const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false };
 
 export function renderFindings(root, ctx) {
-  const { programs, findings, settings, history, reload } = ctx;
+  const { programs, findings, moneyFindings, settings } = ctx;
   const currency = settings.defaultCurrency;
   const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name, { noneLabel: '—' });
 
@@ -43,22 +43,30 @@ export function renderFindings(root, ctx) {
   const ordered = orderFindings(findings);
 
   /* ---------------------------------------------------------- filtering -- */
-  const search = ui.search.trim().toLowerCase();
-  const visible = ordered.filter((f) => {
-    if (ui.statusFilter !== 'all' && f.status !== ui.statusFilter) return false;
-    if (ui.programFilter !== 'all' && (f.programId ?? '') !== ui.programFilter) return false;
-    if (search && !`${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
-    return true;
-  });
+  // Filtering redraws the list only. Redrawing the whole view would replace the
+  // search box being typed in, and drop its focus after every letter.
+  const pane = el('div', { class: 'scroll-pane' });
+  const totals = el('div', { class: 'panel-actions dim findings-totals' });
+  const amounts = new Map(moneyFindings.map((f) => [f.id, f.bounty]));
+
+  const visibleFindings = () => {
+    const search = ui.search.trim().toLowerCase();
+    return ordered.filter((f) => {
+      if (ui.statusFilter !== 'all' && f.status !== ui.statusFilter) return false;
+      if (ui.programFilter !== 'all' && (f.programId ?? '') !== ui.programFilter) return false;
+      if (search && !`${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
+      return true;
+    });
+  };
 
   const filters = el('div', { class: 'filter-bar' },
     el('input', {
       type: 'search', placeholder: 'Search findings…', value: ui.search, class: 'filter-search',
-      onInput: (e) => { ui.search = e.target.value; ctx.rerender(); },
+      onInput: (e) => { ui.search = e.target.value; refresh(); },
     }),
     el('select', {
       class: 'filter-select',
-      onChange: (e) => { ui.statusFilter = e.target.value; ctx.rerender(); },
+      onChange: (e) => { ui.statusFilter = e.target.value; refresh(); },
     },
       el('option', { value: 'all', selected: ui.statusFilter === 'all' || null }, 'All statuses'),
       FINDING_STATUSES.map((s) => el('option', {
@@ -66,7 +74,7 @@ export function renderFindings(root, ctx) {
       }, s.label))),
     el('select', {
       class: 'filter-select',
-      onChange: (e) => { ui.programFilter = e.target.value; ctx.rerender(); },
+      onChange: (e) => { ui.programFilter = e.target.value; refresh(); },
     },
       el('option', { value: 'all', selected: ui.programFilter === 'all' || null }, 'All programs'),
       el('option', { value: '', selected: ui.programFilter === '' || null }, 'No program'),
@@ -79,16 +87,16 @@ export function renderFindings(root, ctx) {
     }, '+ New finding'));
 
   /* --------------------------------------------------------------- rows -- */
-  const rows = visible.map((f) => {
+  const rowOf = (f) => {
     const st = STATUS_BY_ID[f.status];
     const sv = SEVERITY_BY_ID[f.severity];
     return [
       el('span', { class: 'mono dim' }, `#${f.ref}`),
       el('button', {
         class: 'link-btn truncate',
-        title: f.title,
+        title: findingTitle(f),
         onClick: () => { ui.editingId = f.id; ui.creating = false; ctx.rerender(); },
-      }, f.title),
+      }, findingTitle(f)),
       el('span', { class: 'dim truncate' }, f.type || '—'),
       programName(f.programId),
       pill(sv?.label ?? f.severity, sv?.color ?? '#64748b'),
@@ -98,29 +106,28 @@ export function renderFindings(root, ctx) {
       el('span', { class: 'dim nowrap', title: formatDayLong(dateKey(f.createdAt)) },
         formatDayShort(dateKey(f.createdAt))),
     ];
-  });
+  };
 
-  const list = table(
-    ['#', 'Title', 'Type', 'Program', 'Severity', 'Status',
-      { label: 'Bounty', align: 'right' }, 'Discovered'],
-    rows,
-    { emptyText: findings.length ? 'No findings match these filters' : 'No findings yet — create one when you find something' },
-  );
-
-  const totals = (() => {
+  function refresh() {
+    const visible = visibleFindings();
+    clear(pane).append(table(
+      ['#', 'Title', 'Type', 'Program', 'Severity', 'Status',
+        { label: 'Bounty', align: 'right' }, 'Discovered'],
+      visible.map(rowOf),
+      { emptyText: findings.length ? 'No findings match these filters' : 'No findings yet — create one when you find something' },
+    ));
     const paid = visible.filter((f) => f.status === 'paid');
-    const sum = paid.reduce((acc, f) => acc + Math.round((f.bounty || 0) * 100), 0) / 100;
-    return el('div', { class: 'dim', style: { fontSize: '11.5px', textTransform: 'none', letterSpacing: '0' } },
-      `${visible.length} of ${findings.length} shown · ${paid.length} paid · ${money(sum, currency)}`);
-  })();
+    totals.textContent = `${visible.length} of ${findings.length} shown · ${paid.length} paid · ${money(sumMoney(paid.map((f) => amounts.get(f.id))), currency)}`;
+  }
+  refresh();
 
   // The page never scrolls: the head is pinned and the list owns the only
   // scrollbar, so "+ New finding" is always one click away.
   const listCard = el('section', { class: 'panel panel-fill' },
     el('div', { class: 'panel-head' },
       el('h3', {}, 'All Findings'),
-      el('div', { class: 'panel-actions' }, totals)),
-    el('div', { class: 'scroll-pane' }, list));
+      totals),
+    pane);
 
   root.append(el('div', { class: 'fixed-view' },
     el('div', { class: 'fixed-head view-head' },
@@ -294,6 +301,10 @@ function renderEditor(finding, ctx) {
         title: `Move to ${s.label}`,
         onClick: async () => {
           try {
+            // A stored draft holds the old status too, and restoring it after
+            // the reload would silently undo this click on the next save.
+            statusSelect.value = s.id;
+            await draft.persist();
             await repo.updateFinding(finding.id, { status: s.id });
             toast(`#${finding.ref} → ${s.label}`);
             await reload();
@@ -355,7 +366,8 @@ function renderHistory(finding, history, programs) {
     if (value == null || value === '') return '—';
     if (field === 'status') return STATUS_BY_ID[value]?.label ?? value;
     if (field === 'severity') return SEVERITY_BY_ID[value]?.label ?? value;
-    if (field === 'programId') return programs.find((p) => p.id === value)?.name ?? value;
+    if (field === 'programId') return programLabel(value, programs.find((p) => p.id === value)?.name);
+    if (field === 'title' && isPrivate()) return MASK;
     if (field === 'bounty') return money(Number(value) || 0, finding.currency);
     return String(value);
   };

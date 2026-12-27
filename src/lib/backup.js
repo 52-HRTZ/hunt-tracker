@@ -93,11 +93,11 @@ export function sessionsCsv(sessions, programs) {
       s.id, s.date, formatTimeOfDay(s.startTime), formatTimeOfDay(s.endTime),
       iso(s.startTime), iso(s.endTime),
       (s.durationMs / 60000).toFixed(2), formatDuration(s.durationMs),
-      s.activity, names.get(s.programId) ?? '', s.programId ?? '', s.note ?? '',
+      s.activity, names.get(s.programId) ?? '', s.programId ?? '', s.note ?? '', s.topic ?? '',
     ]);
   return toCsv(
     ['id', 'date', 'start_local', 'end_local', 'start_iso', 'end_iso',
-      'duration_minutes', 'duration_human', 'activity', 'program', 'program_id', 'note'],
+      'duration_minutes', 'duration_human', 'activity', 'program', 'program_id', 'note', 'topic'],
     rows,
   );
 }

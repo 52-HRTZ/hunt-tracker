@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  convertFindings, unconvertedTotals, summarize, longestStreak, byTopic, knownTopics,
+  studySessions, goalProgress, daysInMonth, monthRange, yearReview,
+} from '../src/lib/analytics.js';
+import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
+import { makeSession, makeGoal, makeFinding } from '../src/lib/models.js';
+
+const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
+const session = (start, minutes, extra = {}) => makeSession({
+  startTime: start, endTime: start + minutes * 60000, ...extra,
+});
+
+test('foreign bounties convert at the user\'s rate and never add at face value', () => {
+  const paidAt = at(2027, 3, 2);
+  const findings = [
+    makeFinding({ status: 'paid', bounty: 100, currency: 'USD', paidAt }),
+    makeFinding({ status: 'paid', bounty: 100, currency: 'EUR', paidAt }),
+  ];
+  const none = convertFindings(findings, { defaultCurrency: 'USD' });
+  const without = summarize({ findings: none });
+  assert.equal(without.paidBounty, 100);
+  assert.equal(without.avgBounty, 100, 'an unpriced bounty must not drag the average down');
+  assert.deepEqual(unconvertedTotals(none), [{ currency: 'EUR', amount: 100 }]);
+
+  const rated = convertFindings(findings, { defaultCurrency: 'USD', exchangeRates: { USD: { EUR: 1.1 } } });
+  assert.equal(summarize({ findings: rated }).paidBounty, 210);
+  assert.deepEqual(unconvertedTotals(rated), []);
+  assert.equal(findings[1].bounty, 100, 'the stored finding is untouched');
+});
+
+test('the previous period stops at the same point as this one', () => {
+  const now = at(2027, 5, 10, 12);
+  const prev = previousRange('month', now);
+  assert.equal(prev.from, at(2027, 4, 1));
+  assert.equal(prev.to, at(2027, 4, 10, 12));
+  // March 31 has no counterpart in February: clamp to the whole month.
+  assert.equal(previousRange('month', at(2027, 3, 31, 12)).to, at(2027, 3, 1));
+  assert.equal(previousRange('all', now), null);
+});
+
+test('session times cross midnight and reject equal or missing times', () => {
+  assert.deepEqual(sessionTimes('2027-01-05', '23:30', '00:45'),
+    { startTime: at(2027, 1, 5, 23, 30), endTime: at(2027, 1, 6, 0, 45) });
+  assert.equal(sessionTimes('2027-01-05', '10:00', '10:00'), null);
+  assert.equal(sessionTimes('2027-01-05', '', '10:00'), null);
+});
+
+test('study time is grouped by topic and drives study goals only', () => {
+  const sessions = [
+    session(at(2027, 1, 4, 9), 60, { activity: 'study', topic: 'OAuth' }),
+    session(at(2027, 1, 5, 9), 30, { activity: 'study', topic: 'oauth' }),
+    session(at(2027, 1, 6, 9), 30, { activity: 'study' }),
+    session(at(2027, 1, 6, 12), 600, { activity: 'hunt' }),
+  ];
+  assert.equal(studySessions(sessions).length, 3);
+  assert.deepEqual(byTopic(studySessions(sessions)).map((r) => [r.label, r.value / 60000]),
+    [['OAuth', 90], ['No topic', 30]]);
+  assert.deepEqual(knownTopics(sessions), ['oauth']);
+  const goal = makeGoal({ type: 'study', month: '2027-01', target: 4 });
+  assert.equal(goalProgress(goal, sessions, [], at(2027, 1, 10)).done, 2);
+});
+
+test('a yearly goal spans the whole year', () => {
+  assert.equal(daysInMonth('2027'), 365);
+  assert.equal(daysInMonth('2028'), 366);
+  assert.deepEqual(monthRange('2027'), { from: at(2027, 1, 1), to: at(2028, 1, 1) });
+  assert.equal(formatMonthLong('2027'), '2027');
+  const sessions = [session(at(2027, 1, 4, 9), 60), session(at(2027, 11, 4, 9), 60), session(at(2026, 12, 31, 9), 60)];
+  const p = goalProgress(makeGoal({ type: 'time', month: '2027', target: 10 }), sessions, [], at(2027, 12, 31, 10));
+  assert.equal(p.done, 2);
+  assert.equal(p.daysLeft, 1);
+});
+
+test('the year in review picks real records and stays null without data', () => {
+  const sessions = [
+    session(at(2027, 2, 1, 9), 60), session(at(2027, 2, 2, 9), 60), session(at(2027, 2, 3, 9), 60),
+    session(at(2027, 6, 1, 9), 60),
+  ];
+  const paid = makeFinding({ ref: 1, status: 'paid', type: 'XSS', programId: 'p1', bounty: 500, paidAt: at(2027, 6, 5) });
+  const r = yearReview(2027, sessions, [paid], [{ id: 'p1', name: 'Acme' }]);
+  assert.equal(longestStreak(sessions), 3);
+  assert.equal(r.longestStreak, 3);
+  assert.equal(r.bestMonthByTime.key, '2027-02');
+  assert.equal(r.bestMonthByBounty.key, '2027-06');
+  assert.equal(r.topProgram.label, 'Acme');
+  assert.equal(r.biggestBounty.bounty, 500);
+  const empty = yearReview(2025, sessions, [paid], []);
+  assert.equal(empty.bestMonthByTime, null);
+  assert.equal(empty.biggestBounty, null);
+});

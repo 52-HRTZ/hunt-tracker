@@ -16,7 +16,7 @@ import { bindDraftForm } from '../../lib/drafts.js';
 const ui = { editingId: null, creating: false };
 
 export function renderPrograms(root, ctx) {
-  const { programs, sessions, findings, settings, reload } = ctx;
+  const { programs, sessions, moneyFindings: findings, settings } = ctx;
   const currency = settings.defaultCurrency;
   const stats = new Map(byProgram(sessions, findings, programs).map((r) => [r.id, r]));
 
@@ -158,7 +158,7 @@ function renderEditor(program, ctx) {
   const field = (label, control) => el('div', { class: 'field' }, el('label', {}, label), control);
 
   return modal({
-    title: isNew ? 'New program' : `Edit ${program.name}`,
+    title: isNew ? 'New program' : `Edit ${programLabel(program.id, program.name)}`,
     onClose: close,
     body: el('div', { class: 'editor-form' },
       field('Name', nameInput),

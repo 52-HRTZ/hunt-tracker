@@ -474,7 +474,7 @@ await check('a goal can be edited and deleted', async () => {
 /* ============================================================= PRIVACY === */
 
 await check('the eye toggle masks every amount, and time stays visible', async () => {
-  await page.goto(appUrl('#dashboard'));
+  await page.goto(appUrl('#analytics'));
   await page.waitForSelector('.stat-grid .stat');
   await page.click('.period-btn:text("All Time")');
   await page.waitForTimeout(300);
@@ -495,7 +495,7 @@ await check('the eye toggle masks every amount, and time stays visible', async (
 });
 
 await check('money CHARTS are withheld, not just their labels', async () => {
-  await page.goto(appUrl('#dashboard'));
+  await page.goto(appUrl('#analytics'));
   await page.reload();
   await page.waitForSelector('.stat-grid .stat');
   await page.click('.period-btn:text("All Time")');
@@ -623,7 +623,7 @@ await check('popup: vulnerability type is the themed combobox, not a native list
   await pop.click('#fs-type');
   await pop.waitForSelector('.combo-menu:not([hidden])');
   const menu = await pop.evaluate(() => {
-    const m = document.querySelector('.combo-menu');
+    const m = document.querySelector('#fs-type-host .combo-menu');
     const r = m.getBoundingClientRect();
     const opt = m.querySelector('.combo-option');
     return {
@@ -660,14 +660,14 @@ await check('popup: combobox keyboard — arrows, Enter, Escape', async () => {
   await pop.keyboard.press('Enter');
   await pop.waitForTimeout(200);
   assert(await pop.inputValue('#fs-type') === 'IDOR', 'Enter should pick the highlighted option');
-  assert(await pop.evaluate(() => document.querySelector('.combo-menu').hidden),
+  assert(await pop.evaluate(() => document.querySelector('#fs-type-host .combo-menu').hidden),
     'the menu must close after picking');
 
   await pop.click('#fs-type');
   await pop.waitForSelector('.combo-menu:not([hidden])');
   await pop.keyboard.press('Escape');
   await pop.waitForTimeout(150);
-  assert(await pop.evaluate(() => document.querySelector('.combo-menu').hidden),
+  assert(await pop.evaluate(() => document.querySelector('#fs-type-host .combo-menu').hidden),
     'Escape must close the menu');
   await pop.close();
 });
@@ -1068,7 +1068,7 @@ await check('the page never scrolls — only the inner pane does', async () => {
     await page.setViewportSize({ width: w, height: h });
     for (const [hash, sel] of [
       ['#findings', '.table'], ['#goals', '.goal-row'],
-      ['#programs', '.table'], ['#data', '.panel'], ['#day', '.panel'],
+      ['#programs', '.table'], ['#data', '.panel'],
     ]) {
       await page.goto(appUrl(hash));
       await page.reload();
@@ -1171,7 +1171,7 @@ await check('the goals empty state is small', async () => {
   await page.waitForSelector('.goal-row');
 });
 
-await check('the dashboard is untouched and still scrolls as a whole', async () => {
+await check('the dashboard scrolls as a whole', async () => {
   await page.goto(appUrl('#dashboard'));
   await page.reload();
   await page.waitForSelector('.stat-grid .stat');
@@ -1188,12 +1188,179 @@ await check('the dashboard is untouched and still scrolls as a whole', async () 
   assert(r.panes === 0, 'the dashboard has no inner scroll panes');
 });
 
+/* ====================================================== 2027 RELEASE === */
+
+const setTimer = (minutesAgo) => page.evaluate(async (m) => {
+  const store = await import('./../lib/store.js');
+  const a = await store.getActiveSession();
+  await store.setActiveSession({ ...a, startTime: Date.now() - m * 60000 });
+}, minutesAgo);
+
+await check('typing in the findings search keeps focus and every letter', async () => {
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.table tbody tr');
+  await page.click('.filter-search');
+  await page.keyboard.type('bulk finding 7', { delay: 20 });
+  assert(await page.inputValue('.filter-search') === 'bulk finding 7', 'letters were lost');
+  const rows = await page.$$eval('.table tbody tr', (ns) => ns.length);
+  assert(rows === 1, `expected one match, got ${rows}`);
+});
+
+await check('returning to the tab does not rebuild an open form', async () => {
+  await page.click('.table tbody .link-btn');
+  await page.waitForSelector('.modal textarea');
+  await page.click('.modal textarea');
+  await page.keyboard.type('half a thought');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(500);
+  await page.keyboard.type(' finished');
+  assert(await page.inputValue('.modal textarea') === 'half a thought finished', 'the form was rebuilt');
+});
+
+await check('a quick status change survives saving a form with a draft', async () => {
+  await page.click('.quick-status button:text("→ Triaged")');
+  await page.waitForTimeout(600);
+  assert(await page.inputValue('.modal textarea') === 'half a thought finished', 'the draft was lost');
+  await page.click('button:text("Save changes")');
+  await page.waitForTimeout(500);
+  const status = await page.evaluate(async () => (await (await import('./../lib/repo.js')).listFindings())
+    .find((f) => f.title.startsWith('Bulk finding 7 ')).status);
+  assert(status === 'triaged', `status went back to ${status}`);
+  await page.keyboard.press('Escape');
+});
+
+await check('privacy mode hides finding titles', async () => {
+  await page.goto(appUrl('#findings'));
+  await page.reload();
+  await page.waitForSelector('.table tbody tr');
+  await page.click('#privacy-toggle');
+  await page.waitForTimeout(300);
+  const html = await page.innerHTML('.table');
+  assert(!/Bulk finding/.test(html), 'a title is still in the list');
+  assert(/Finding #5\d\d/.test(html), 'expected the number instead');
+  await page.click('#privacy-toggle');
+});
+
+await check('a session can be added by hand, edited, and moves with its date', async () => {
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('button:text("+ Add session")');
+  const day = await page.evaluate(() => {
+    const d = new Date(Date.now() - 3 * 86400000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  await page.fill('.modal input[type=date]', day);
+  await page.fill('.modal input[type=time] >> nth=0', '23:30');
+  await page.fill('.modal input[type=time] >> nth=1', '00:45');
+  await page.click('.modal-foot button:text("Add session")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  await page.goto(appUrl(`#day/${day}`));
+  await page.waitForTimeout(300);
+  const row = page.locator('.session-row', { hasText: '23:30 → 00:45' });
+  assert(/1h 15m/.test(await row.textContent()), 'a session past midnight should be 1h 15m');
+
+  await row.locator('button:text("Edit")').click();
+  await page.fill('.modal input[type=time] >> nth=1', '23:50');
+  await page.click('button:text("Save session")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(/20m/.test(await page.locator('.session-row', { hasText: '23:30 → 23:50' }).textContent()), 'edit not applied');
+});
+
+await check('a session cannot end in the future', async () => {
+  const message = await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    return repo.createSession({ startTime: Date.now(), endTime: Date.now() + 3600000 }).then(() => 'saved', (e) => e.message);
+  });
+  assert(/future/.test(message), message);
+});
+
+await check('the dashboard starts and stops the timer', async () => {
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('.timer-btn.go');
+  await page.waitForSelector('.timer-btn.stop');
+  await setTimer(10);
+  await page.waitForTimeout(300);
+  assert(/00:10:/.test(await page.textContent('.timer-clock')), 'the clock should follow the stored start');
+  await page.click('.timer-btn.stop');
+  await page.waitForSelector('.timer-btn.go');
+});
+
+await check('Study times a topic and leaves the hunting picks alone', async () => {
+  await page.goto(appUrl('#study'));
+  await page.reload();
+  const before = await page.evaluate(async () => (await (await import('./../lib/store.js')).getPrefs()).lastActivity);
+  await page.fill('.timer-bar .combo-input', 'OAuth flows');
+  await page.keyboard.press('Escape');
+  await page.click('.timer-btn.go');
+  await page.waitForSelector('.timer-btn.stop');
+  await setTimer(25);
+  await page.click('.timer-btn.stop');
+  await page.waitForSelector('.timer-btn.go');
+  await page.waitForTimeout(300);
+  const topics = await page.textContent('.panel:has(h3:text("Time by Topic"))');
+  assert(/OAuth flows\s*25m/.test(topics), `topic time missing: ${topics}`);
+  const after = await page.evaluate(async () => (await (await import('./../lib/store.js')).getPrefs()).lastActivity);
+  assert(after === before, `the popup would now default to ${after}`);
+});
+
+await check('the popup asks for a topic only for Study', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-topic');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  await pop.selectOption('#activity', 'hunt');
+  assert(!(await pop.isVisible('#topic')), 'topic shown for Hunt');
+  await pop.selectOption('#activity', 'study');
+  assert(await pop.isVisible('#topic'), 'topic missing for Study');
+  await pop.selectOption('#activity', 'hunt');
+  await pop.close();
+});
+
+await check('a yearly goal can be set and shows progress', async () => {
+  await page.goto(appUrl('#year'));
+  await page.reload();
+  await page.click('button:text("+ Yearly goal")');
+  await page.fill('.modal .num-input >> nth=0', '1000');
+  await page.click('button:text("Create goal")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert(/1000h 0m/.test(await page.textContent('.goal-row')), 'yearly goal missing');
+  assert(await page.$$eval('.map-grid .map-day', (ns) => ns.length) >= 365, 'the map should cover the year');
+});
+
+await check('other currencies stay out of totals until a rate is set', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const f = await repo.createFinding({ title: 'Euro bug', currency: 'EUR', bounty: 100 });
+    await repo.updateFinding(f.id, { status: 'paid' });
+  });
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('.period-btn:text("Today")');
+  const bounty = async () => page.$eval('.stat:has(.stat-label:text("Paid Bounty")) .stat-value',
+    (n) => Number(n.textContent.replace(/[^\d.]/g, '')));
+  const before = await bounty();
+  assert(/€100/.test(await page.textContent('.currency-note')), 'the left-out amount must be stated');
+  await page.goto(appUrl('#data'));
+  await page.fill('.field:has(label:text("1 EUR in USD")) input', '1.5');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(500);
+  await page.goto(appUrl('#dashboard'));
+  await page.waitForSelector('.hero-grid');
+  assert(await bounty() === before + 150, `expected ${before + 150}, got ${await bounty()}`);
+  assert(!(await page.$('.currency-note')), 'the note should be gone');
+});
+
 /* ------------------------------------------------------------ integrity -- */
 
 await check('every view still renders', async () => {
   for (const [hash, sel, label] of [
     ['#dashboard', '.stat-grid .stat', 'Dashboard'],
-    ['#day', '.stat-grid .stat', 'Day'],
+    ['#day', '.day-panel', 'Day (old link)'],
+    ['#study', '.stat-grid .stat', 'Study'],
+    ['#year', '.map-grid', 'Year'],
+    ['#analytics', '.stat-grid .stat', 'Analytics'],
     ['#findings', '.table tbody tr', 'Findings'],
     ['#programs', '.table tbody tr', 'Programs'],
     ['#goals', '.view-head', 'Goals'],

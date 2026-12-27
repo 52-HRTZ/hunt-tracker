@@ -29,12 +29,15 @@ There is no build step. The source is plain ES modules; what you load is what ru
 
 | Action | Where |
 | --- | --- |
-| Start / stop a session | Popup (`Space` also toggles it) |
+| Start / stop a session | Popup (`Space` also toggles it), or the Dashboard |
+| Fix or add a session by hand | Dashboard → Sessions → Edit / + Add session |
+| Track study time by topic | Study |
+| Yearly goals and the year in review | Year |
 | Add a program | Popup `+` next to the program picker, or Programs page |
 | Log a finding | Popup **+ Finding** — title only is enough |
 | Update a status or bounty | Dashboard → Findings → click the finding |
-| See today's sessions | Dashboard → Day |
-| Analytics | Dashboard |
+| See a day's sessions | Dashboard → Sessions |
+| Every breakdown | Analytics |
 | Backups | Dashboard → Data |
 
 The toolbar badge shows elapsed time while a session runs, so you can tell at a
@@ -49,10 +52,10 @@ code change, not a migration.
 | Entity | Fields |
 | --- | --- |
 | `Program` | `id, name, url, platform, active, notes, createdAt, updatedAt` |
-| `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, createdAt` |
+| `Session` | `id, programId, activity, startTime, endTime, durationMs, date, note, topic, createdAt` |
 | `Finding` | `id, ref, title, type, programId, severity, status, bounty, currency, notes, url, createdAt, updatedAt, statusTimestamps, paidAt` |
 | `FindingHistory` | `id, findingId, timestamp, field, oldValue, newValue` |
-| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs` |
+| `Settings` | `defaultCurrency, weekStartsOn, activities[], minSessionMs, exchangeRates` |
 
 `statusTimestamps` records the first time a finding entered each status. That
 single denormalised field is what makes time-to-report, time-to-triage,
@@ -74,7 +77,7 @@ time-to-payment and program response time computable without replaying history.
 
 ## Metrics
 
-Headline, per period (Today / Week / Month / Quarter / All Time):
+Headline, per period (Today / Week / Month / Quarter / Year / All Time):
 
 `Focused Time` · `Sessions` · `Findings` · `Reports` · `Paid Findings` ·
 `Paid Bounty` · `$/Focused Hour` · `Hours/Finding`
@@ -87,6 +90,13 @@ payment date), monthly rollup table.
 
 Lifecycle: discovery → report, report → triage, triage → payment,
 discovery → paid, and per-program response time.
+
+The Dashboard compares Focused Time, Paid Bounty and `$/Focused Hour` with the
+previous period up to the same point, so a half-finished month is never measured
+against a whole one.
+
+Study time is the sessions logged under the Study activity. It still counts
+toward Focused Time and `$/Focused Hour`.
 
 ## Backups
 
@@ -130,12 +140,12 @@ src/lib/analytics.js          pure aggregation engine
 src/lib/backup.js             JSON/CSV export, JSON import
 src/background/service-worker.js   badge only; not the timekeeper
 src/popup/                    the START/STOP hot path
-src/app/                      dashboard, day, findings, programs, data
+src/app/                      dashboard, study, findings, programs, goals, year, analytics, data
 ```
 
 ## Limitations (V1)
 
 - Single browser profile; no sync between machines (export/import is the bridge).
-- One currency total at a time — findings store a currency each, but the
-  dashboard sums in the default currency without conversion rates.
+- Exchange rates are typed by hand (Data → Settings) and apply to all dates.
+  Amounts in a currency without a rate are left out of totals, and the page says so.
 - No idle detection: if you forget to press STOP, the session runs until you do.

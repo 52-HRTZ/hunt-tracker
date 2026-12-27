@@ -6,7 +6,7 @@
  * future report generator without having to parse the internal shape.
  */
 
-import { el, sectionCard, table, num, toast, reportError } from '../ui.js';
+import { el, sectionCard, table, toast, reportError, numberInput } from '../ui.js';
 import {
   buildBackup, restoreBackup, download, stamp,
   sessionsCsv, findingsCsv, historyCsv, programsCsv, dailyCsv,
@@ -14,6 +14,7 @@ import {
 import { dailySeries } from '../../lib/analytics.js';
 import { dateKey } from '../../lib/time.js';
 import { CURRENCIES, DEFAULT_ACTIVITIES, newId } from '../../lib/models.js';
+import { validateNumber, formatNumberValue } from '../../lib/numbers.js';
 import { saveSettings, wipeAll } from '../../lib/db.js';
 import { bindDraftForm, clearAllDrafts, listDrafts } from '../../lib/drafts.js';
 
@@ -212,6 +213,35 @@ export function renderData(root, ctx) {
     value: String(ms), selected: settings.minSessionMs === ms || null,
   }, ms === 0 ? 'Save everything' : `${ms / 1000}s`)));
 
+  // One rate per foreign currency actually used on a finding with a bounty.
+  const base = settings.defaultCurrency;
+  const rates = settings.exchangeRates?.[base] ?? {};
+  const foreign = [...new Set(findings.filter((f) => f.bounty > 0 && f.currency && f.currency !== base)
+    .map((f) => f.currency))].sort();
+
+  async function saveRate(currency, input) {
+    const rate = validateNumber(input.value, {
+      min: 0.000001, max: 1_000_000, required: false, label: 'Exchange rate',
+    });
+    if (!rate.ok) { toast(rate.error, 'err'); return; }
+    try {
+      const next = { ...rates };
+      if (rate.value) next[currency] = rate.value;
+      else delete next[currency];
+      await saveSettings({ exchangeRates: { ...settings.exchangeRates, [base]: next } });
+      await reload();
+      toast(rate.value ? `1 ${currency} = ${rate.value} ${base}` : `${currency} rate removed`);
+    } catch (err) {
+      reportError(err, 'saving exchange rate');
+    }
+  }
+
+  const rateFields = foreign.map((currency) => {
+    const input = numberInput({ value: formatNumberValue(rates[currency]), placeholder: 'Not set — left out of totals' });
+    input.addEventListener('change', () => saveRate(currency, input));
+    return { currency, input };
+  });
+
   async function erase() {
     if (!confirm('Erase ALL local data — programs, sessions, findings and history?')) return;
     if (!confirm('This cannot be undone. Export a backup first if you have not. Really erase everything?')) return;
@@ -267,6 +297,10 @@ export function renderData(root, ctx) {
       el('div', { class: 'field-row' },
         field('Default currency', currencySelect),
         field('Week starts on', weekSelect)),
+      rateFields.length
+        ? el('div', { class: 'field-row' }, rateFields.map(({ currency, input }) => field(
+          `1 ${currency} in ${base}`, input, 'Used to add these bounties to your totals.')))
+        : null,
       field('Discard sessions shorter than', minSessionSelect,
         'Protects the session count from accidental start/stop taps.'),
       el('div', { class: 'danger-zone' },

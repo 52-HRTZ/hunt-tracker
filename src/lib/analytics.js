@@ -13,9 +13,10 @@
 
 import {
   REPORTED_STATUSES, ACCEPTED_STATUSES, REJECTED_STATUSES, STATUS_BY_ID, SEVERITY_BY_ID,
+  STUDY_ACTIVITY,
 } from './models.js';
 import {
-  MS, dateKey, monthKey, dayKeyRange, hoursOf,
+  MS, addDays, dateKey, dateKeyToTs, monthKey, dayKeyRange, hoursOf,
   startOfDay, endOfDay, startOfWeek, startOfMonth, startOfQuarter, startOfYear,
 } from './time.js';
 
@@ -24,6 +25,36 @@ const inRange = (ts, from, to) => ts != null && ts >= from && ts < to;
 /** Sum money in integer cents, then convert back — avoids float drift on totals. */
 export function sumMoney(values) {
   return values.reduce((acc, v) => acc + Math.round((Number(v) || 0) * 100), 0) / 100;
+}
+
+/**
+ * Restate every bounty in the default currency, so totals never add euros to
+ * dollars. Rates are the user's own. An amount without a rate becomes 0 and is
+ * flagged: leaving it out visibly beats counting it at the wrong value.
+ */
+export function convertFindings(findings, settings = {}) {
+  const base = settings.defaultCurrency ?? 'USD';
+  const rates = settings.exchangeRates?.[base] ?? {};
+  return findings.map((f) => {
+    const from = f.currency || base;
+    if (from === base || !(Number(f.bounty) > 0)) return f;
+    const rate = Number(rates[from]);
+    return rate > 0
+      ? { ...f, bounty: sumMoney([f.bounty * rate]), currency: base }
+      : { ...f, bounty: 0, currency: base, unconverted: { amount: f.bounty, currency: from } };
+  });
+}
+
+/** Amounts convertFindings() had to leave out, per currency, within a range. */
+export function unconvertedTotals(findings, from = 0, to = Number.MAX_SAFE_INTEGER, { paidOnly = true } = {}) {
+  const map = new Map();
+  for (const f of findings) {
+    if (!f.unconverted || (paidOnly && f.status !== 'paid')) continue;
+    if (!inRange(bountyDateOf(f), from, to)) continue;
+    const { currency, amount } = f.unconverted;
+    map.set(currency, sumMoney([map.get(currency) ?? 0, amount]));
+  }
+  return [...map].map(([currency, amount]) => ({ currency, amount }));
 }
 
 /**
@@ -74,6 +105,7 @@ export function summarize({ sessions = [], findings = [], from = 0, to = Number.
   );
   const accepted = resolved.filter((f) => ACCEPTED_STATUSES.includes(f.status));
 
+  const priced = paid.filter((f) => !f.unconverted);
   const activeDays = new Set(inSessions.map((s) => s.date)).size;
 
   return {
@@ -91,7 +123,7 @@ export function summarize({ sessions = [], findings = [], from = 0, to = Number.
     // UI shows "—" rather than Infinity or NaN.
     perHour: hours > 0 ? paidBounty / hours : null,
     hoursPerFinding: created.length > 0 ? hours / created.length : null,
-    avgBounty: paid.length ? paidBounty / paid.length : null,
+    avgBounty: priced.length ? paidBounty / priced.length : null,
     signalRate: resolved.length ? accepted.length / resolved.length : null,
     resolved: resolved.length,
     accepted: accepted.length,
@@ -221,6 +253,22 @@ export function dailySeries(sessions, findings, fromKey, toKey) {
     }
   }
   return days.map((k) => base.get(k));
+}
+
+/** Day keys spanning the selected period, clamped to days that have data. */
+export function seriesBounds(period, range, sessions, findings) {
+  const today = dateKey();
+  if (period === 'all') {
+    const keys = [
+      ...sessions.map((s) => s.date),
+      ...findings.map((f) => dateKey(f.createdAt)),
+    ].sort();
+    const first = keys[0] ?? today;
+    // Cap an all-time daily chart so a multi-year history stays readable.
+    const fromTs = Math.max(dateKeyToTs(first), Date.now() - 180 * MS.DAY);
+    return { fromKey: dateKey(fromTs), toKey: today };
+  }
+  return { fromKey: dateKey(range.from), toKey: today };
 }
 
 /** Same shape as dailySeries but bucketed by calendar month. */
@@ -362,20 +410,89 @@ export function currentStreak(sessions, today = dateKey()) {
   return streak;
 }
 
+/** The longest run of consecutive active days anywhere in these sessions. */
+export function longestStreak(sessions) {
+  const days = [...new Set(sessions.map((s) => s.date))].sort();
+  let best = 0;
+  let run = 0;
+  days.forEach((day, i) => {
+    run = i > 0 && addDays(days[i - 1], 1) === day ? run + 1 : 1;
+    best = Math.max(best, run);
+  });
+  return best;
+}
+
+/* ---------------------------------------------------------------- study -- */
+
+export function studySessions(sessions) {
+  return sessions.filter((s) => s.activity === STUDY_ACTIVITY);
+}
+
+/** Study time per topic, largest first. */
+export function byTopic(sessions) {
+  const map = new Map();
+  for (const s of sessions) {
+    const label = (s.topic ?? '').trim() || 'No topic';
+    const key = label.toLowerCase();
+    if (!map.has(key)) map.set(key, { id: key, label, value: 0, sessions: 0 });
+    const r = map.get(key);
+    r.value += s.durationMs || 0;
+    r.sessions += 1;
+  }
+  return toSortedRows(map);
+}
+
+/** Topics used before, most recent first, for the topic picker. */
+export function knownTopics(sessions) {
+  const seen = new Map();
+  for (const s of [...sessions].sort((a, b) => b.startTime - a.startTime)) {
+    const topic = (s.topic ?? '').trim();
+    if (topic && !seen.has(topic.toLowerCase())) seen.set(topic.toLowerCase(), topic);
+  }
+  return [...seen.values()];
+}
+
+/* ----------------------------------------------------------------- year -- */
+
+/** The "year in review" facts. Anything without data is null. */
+export function yearReview(year, sessions, findings, programs) {
+  const { from, to } = monthRange(String(year));
+  const inYear = sessions.filter((s) => inRange(s.startTime, from, to));
+  const paid = findings.filter((f) => f.status === 'paid' && f.bounty > 0 && inRange(paidAtOf(f), from, to));
+  const months = monthlySeries(inYear, findings).filter((m) => m.key.startsWith(`${year}-`));
+  const top = (rows, key) => rows.reduce((b, r) => (r[key] > (b?.[key] ?? 0) ? r : b), null);
+
+  const weekdays = Array.from({ length: 7 }, (_, day) => ({ day, ms: 0 }));
+  for (const s of inYear) weekdays[new Date(s.startTime).getDay()].ms += s.durationMs || 0;
+
+  return {
+    months,
+    bestMonthByTime: top(months, 'focusedMs'),
+    bestMonthByBounty: top(months, 'bounty'),
+    bestWeekday: top(weekdays, 'ms'),
+    longestStreak: longestStreak(inYear),
+    topProgram: top(byProgram([], paid, programs), 'bounty'),
+    topType: top(byType(paid), 'bounty'),
+    biggestBounty: top(paid, 'bounty'),
+  };
+}
+
 export const HOUR_MS = MS.HOUR;
 
 /* --------------------------------------------------------------- goals -- */
 
-/** First and last ms of a 'YYYY-MM' month. `to` is exclusive. */
+/** First and last ms of a 'YYYY-MM' month or a whole 'YYYY' year. `to` is exclusive. */
 export function monthRange(monthKeyStr) {
   const [y, m] = String(monthKeyStr).split('-').map(Number);
+  if (y && m === undefined) return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() };
   if (!y || !m) return { from: 0, to: 0 };
   return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() };
 }
 
-/** Number of days in a 'YYYY-MM' month. */
+/** Number of days in a 'YYYY-MM' month or a 'YYYY' year. */
 export function daysInMonth(monthKeyStr) {
   const [y, m] = String(monthKeyStr).split('-').map(Number);
+  if (y && m === undefined) return new Date(y, 1, 29).getMonth() === 1 ? 366 : 365;
   if (!y || !m) return 0;
   return new Date(y, m, 0).getDate();
 }
@@ -425,9 +542,9 @@ export function daysLeftFor(goal, now = Date.now()) {
 }
 
 /**
- * Progress for one monthly goal. PURE — arrays in, numbers out.
+ * Progress for one monthly or yearly goal. PURE — arrays in, numbers out.
  *
- * Time goals measure logged session hours; financial goals measure bounty that
+ * Time goals measure logged session hours, study goals only Study sessions; financial goals measure bounty that
  * was actually PAID inside the month. A goal scoped to a program only counts
  * that program's data.
  *
@@ -448,7 +565,7 @@ export function goalProgress(goal, sessions = [], findings = [], now = Date.now(
       && inRange(bountyDateOf(f), from, to));
     done = sumMoney(earned.map((f) => f.bounty));
   } else {
-    const ms = sessions
+    const ms = (goal.type === 'study' ? studySessions(sessions) : sessions)
       .filter((s) => (!scoped || s.programId === scoped) && inRange(s.startTime, from, to))
       .reduce((acc, s) => acc + (s.durationMs || 0), 0);
     done = hoursOf(ms);

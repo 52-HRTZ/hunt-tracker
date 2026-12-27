@@ -6,6 +6,8 @@
  * value is being small. Bars and sparklines are a few lines of SVG anyway.
  */
 
+import { unconvertedTotals } from '../lib/analytics.js';
+
 /** Create an element. Children may be nodes or strings; text is never parsed as HTML. */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -92,6 +94,11 @@ export function programLabel(programId, fallbackName = null, { noneLabel = 'No p
   return fallbackName ?? 'Deleted program';
 }
 
+/** A finding's title names the bug, so privacy mode shows its number instead. */
+export function findingTitle(finding) {
+  return privacyOn ? `Finding #${finding.ref}` : finding.title;
+}
+
 /** Mask a URL, domain or scope string while privacy mode is on. */
 export function maskDetail(text) {
   if (!privacyOn) return text;
@@ -153,6 +160,43 @@ export function coarseDuration(ms) {
 
 /* ---------------------------------------------------------------- pieces -- */
 
+const PERIODS = [
+  { id: 'today', label: 'Today' },
+  { id: 'week', label: 'This Week' },
+  { id: 'month', label: 'This Month' },
+  { id: 'quarter', label: 'This Quarter' },
+  { id: 'year', label: 'This Year' },
+  { id: 'all', label: 'All Time' },
+];
+
+/** The period filter shared by the Dashboard, Study and Analytics. */
+export function periodBar({ period, onPeriodChange }) {
+  return el('div', { class: 'period-bar' },
+    PERIODS.map((p) => el('button', {
+      class: `period-btn${p.id === period ? ' is-active' : ''}`,
+      onClick: () => onPeriodChange(p.id),
+    }, p.label)));
+}
+
+/** "▲ 12% vs last month". The exact earlier value is in the tooltip. */
+export function deltaBadge(value, before, { label, format = String }) {
+  if (!before) return el('span', { class: 'dim' }, `no data for ${label}`);
+  const change = Math.round((((value ?? 0) - before) / before) * 100);
+  const tone = change > 0 ? 'delta-up' : (change < 0 ? 'delta-down' : 'dim');
+  const mark = change > 0 ? '▲' : (change < 0 ? '▼' : '=');
+  return el('span', { title: `${format(before)} by the same point in ${label}` },
+    el('span', { class: tone }, `${mark} ${Math.abs(change)}%`), ` vs ${label}`);
+}
+
+/** Says which amounts a total leaves out, or null when it leaves out none. */
+export function currencyNote(findings, { from, to }, options) {
+  const missing = unconvertedTotals(findings, from, to, options);
+  if (!missing.length) return null;
+  return el('div', { class: 'currency-note' },
+    `Not included in these totals: ${missing.map((m) => money(m.amount, m.currency)).join(' + ')}. `,
+    el('a', { href: '#data' }, 'Set an exchange rate'));
+}
+
 /** A headline number with a caption, and an optional sub-line. */
 export function statTile(label, value, { sub = null, tone = null, title = null } = {}) {
   return el('div', { class: 'stat', title },
@@ -207,7 +251,7 @@ export function columnChart(points, {
   const gap = n > 120 ? 0.5 : n > 60 ? 1 : 2;
   const slot = width / n;
   const barW = Math.max(1, slot - gap);
-  const plotH = height - 18;
+  const plotH = height - 2;
 
   const bars = points.map((p, i) => {
     const h = p.value > 0 ? Math.max(2, (p.value / max) * plotH) : 0;
@@ -228,19 +272,28 @@ export function columnChart(points, {
       }, svgEl('title', {}, `${p.label} — ${format(p.value, p)}`)));
   });
 
-  return el('div', { class: 'chart' },
-    svgEl('svg', {
+  const gridLine = (y) => svgEl('line', {
+    x1: 0, y1: y, x2: width, y2: y, stroke: 'var(--line-soft)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke',
+  });
+
+  const svg = svgEl('svg', {
       viewBox: `0 0 ${width} ${height}`,
       preserveAspectRatio: 'none',
       class: 'chart-svg',
       role: 'img',
       'aria-label': `Chart with ${n} points, maximum ${format(max)}`,
     },
+      // Half of a single finding means nothing, so counts of 1 get no middle line.
+      gridLine(0.5), max > 1 ? gridLine(plotH / 2) : null,
       svgEl('line', { x1: 0, y1: plotH, x2: width, y2: plotH, stroke: 'var(--line)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }),
-      bars),
+      bars);
+
+  return el('div', { class: 'chart' },
+    el('div', { class: 'chart-plot' },
+      el('div', { class: 'chart-scale dim' }, el('span', {}, format(max)), el('span', {}, '0')),
+      svg),
     el('div', { class: 'chart-axis dim' },
       el('span', {}, points[0].label),
-      el('span', {}, `peak ${format(max)}`),
       el('span', {}, points[n - 1].label)));
 }
 

@@ -11,6 +11,9 @@ import { dateKey } from './time.js';
 
 export const SCHEMA_VERSION = 1;
 
+/** The built-in activity the Study section is measured from. Its label can change; the id cannot. */
+export const STUDY_ACTIVITY = 'study';
+
 /** Default activity categories. User-editable in Settings. */
 export const DEFAULT_ACTIVITIES = [
   { id: 'hunt', label: 'Hunt', color: '#f97316', archived: false },
@@ -33,9 +36,9 @@ export const FINDING_STATUSES = [
   { id: 'triaged', label: 'Triaged', color: '#fbbf24' },
   { id: 'paid', label: 'Paid', color: '#34d399', terminal: true, resolvedPositive: true },
   { id: 'duplicate', label: 'Duplicate', color: '#f59e0b', terminal: true },
-  { id: 'informative', label: 'Informative', color: '#64748b', terminal: true },
+  { id: 'informative', label: 'Informative', color: '#8b99ad', terminal: true },
   { id: 'rejected', label: 'Rejected', color: '#f87171', terminal: true },
-  { id: 'closed', label: 'Closed', color: '#475569', terminal: true, resolvedPositive: true },
+  { id: 'closed', label: 'Closed', color: '#7c8aa0', terminal: true, resolvedPositive: true },
 ];
 
 export const STATUS_BY_ID = Object.fromEntries(FINDING_STATUSES.map((s) => [s.id, s]));
@@ -106,6 +109,8 @@ export function makeSession(input = {}) {
     // is attributed to the day it began — that is how a hunter thinks about it.
     date: input.date ?? dateKey(startTime),
     note: input.note ?? '',
+    // What was studied. Only meaningful for the Study activity.
+    topic: (input.topic ?? '').trim(),
     createdAt: input.createdAt ?? Date.now(),
   };
 }
@@ -140,21 +145,22 @@ export const GOAL_TYPES = [
   // the user reads changed to "Bounty".
   { id: 'time',  label: 'Time',   unit: 'hours', icon: '\u23F1' },
   { id: 'money', label: 'Bounty', unit: 'money', icon: '\u{1F4B0}' },
+  { id: 'study', label: 'Study',  unit: 'hours', icon: '\u{1F4DA}' },
 ];
 
 export const GOAL_TYPE_BY_ID = Object.fromEntries(GOAL_TYPES.map((t) => [t.id, t]));
 
 /**
- * A goal is always anchored to one calendar month, because that is the window
- * a hunter actually plans in. Progress is never stored — it is recomputed from
+ * A goal is anchored to one calendar month ('YYYY-MM') or one whole year
+ * ('YYYY'), both held in `month`. Progress is never stored — it is recomputed from
  * sessions and findings, so a goal can never disagree with the dashboard.
  */
 export function makeGoal(input = {}) {
   const now = Date.now();
   return {
     id:        input.id    ?? newId('g_'),
-    month:     input.month ?? monthKeyOf(now),   // 'YYYY-MM'
-    type:      input.type  ?? 'time',            // 'time' | 'money'
+    month:     input.month ?? monthKeyOf(now),   // 'YYYY-MM', or 'YYYY' for a yearly goal
+    type:      input.type  ?? 'time',            // 'time' | 'money' | 'study'
     target:    Number(input.target) || 0,        // hours, or currency units
     programId: input.programId ?? null,          // null = all hunting
     // "Finish within N days", counted from the first of the goal's month.
@@ -192,4 +198,7 @@ export const DEFAULT_SETTINGS = {
   // Vulnerability types the user typed themselves, suggested alongside the
   // defaults. Never restricts what can be entered.
   customVulnTypes: [],
+  // Per default currency: what one unit of another currency is worth in it,
+  // e.g. { USD: { EUR: 1.1 } }. Typed by the user; nothing is ever fetched.
+  exchangeRates: {},
 };

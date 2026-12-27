@@ -13,11 +13,15 @@ import {
 } from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
+import { convertFindings } from '../lib/analytics.js';
 import { VULN_TYPES } from '../lib/models.js';
 import { formatClock, dateKey } from '../lib/time.js';
 
 import { renderDashboard } from './views/dashboard.js';
-import { renderDay } from './views/day.js';
+import { renderStudy } from './views/study.js';
+import { renderYear } from './views/year.js';
+import { renderAnalytics } from './views/analytics.js';
+import { closeEditor as closeSessionEditor } from './views/sessions.js';
 import { renderFindings, closeEditor as closeFindingEditor } from './views/findings.js';
 import { renderPrograms, closeEditor as closeProgramEditor } from './views/programs.js';
 import { renderGoals, closeEditor as closeGoalEditor } from './views/goals.js';
@@ -25,20 +29,22 @@ import { renderData } from './views/data.js';
 
 const VIEWS = {
   dashboard: renderDashboard,
-  day: renderDay,
+  study: renderStudy,
   findings: renderFindings,
   programs: renderPrograms,
   goals: renderGoals,
+  year: renderYear,
+  analytics: renderAnalytics,
   data: renderData,
 };
 
 /**
- * Views that pin the page and scroll their own content pane. The Dashboard is
- * deliberately absent: it keeps scrolling as a whole, exactly as before.
+ * Views that pin the page and scroll their own content pane. The others are
+ * long pages of panels and scroll as a whole.
  */
-const FIXED_VIEWS = new Set(['findings', 'goals', 'programs', 'data', 'day']);
+const FIXED_VIEWS = new Set(['findings', 'goals', 'programs', 'data']);
 
-const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor];
+const CLOSE_EDITORS = [closeFindingEditor, closeProgramEditor, closeGoalEditor, closeSessionEditor];
 
 /** Close every view's dialog when the user moves to a different view. */
 function leaveView() {
@@ -52,6 +58,8 @@ const state = {
   data: null,
   active: null,
   tickHandle: null,
+  // Data changed while a form was open; redraw at the next opportunity.
+  stale: false,
 };
 
 /* ----------------------------------------------------------------- data -- */
@@ -76,8 +84,8 @@ function syncPrivacyButton() {
   btn.classList.toggle('is-on', on);
   btn.setAttribute('aria-pressed', String(on));
   btn.title = on
-    ? 'Amounts and target names hidden — click to show'
-    : 'Hide bounty amounts and target names';
+    ? 'Amounts, target names and finding titles hidden — click to show'
+    : 'Hide amounts, target names and finding titles';
   // Open eye when amounts are visible, closed eye when they are masked.
   btn.textContent = on ? '\u25CE' : '\u25C9';
 }
@@ -100,9 +108,32 @@ async function reload() {
   render();
 }
 
+/** What is on screen depends on this and nothing else that lives in storage. */
+const snapshot = () => JSON.stringify([dateKey(), { ...state.data, prefs: null, active: null }]);
+
+/** A redraw replaces every control, so never do it under someone who is typing. */
+function isEditing() {
+  const node = document.activeElement;
+  return Boolean($('.modal-backdrop'))
+    || Boolean($('#view').contains(node) && node.matches('input, textarea'));
+}
+
+/** Pick up changes made elsewhere, redrawing only when there are any. */
+async function refresh() {
+  const before = snapshot();
+  const wasToday = state.dayKey === state.data?.today;
+  await loadData();
+  // A tab left open overnight should move on to the new day.
+  if (wasToday) state.dayKey = dateKey();
+  if (snapshot() === before && !state.stale) return;
+  if (isEditing()) state.stale = true;
+  else render();
+}
+
 /* --------------------------------------------------------------- render -- */
 
 function render() {
+  state.stale = false;
   // A modal from the previous render is about to be discarded with the DOM.
   releaseModalKeys();
   const root = clear($('#view'));
@@ -120,6 +151,9 @@ function render() {
 
   const ctx = {
     ...state.data,
+    active: state.active,
+    // Same findings with every bounty in the default currency, for totals.
+    moneyFindings: convertFindings(state.data.findings, state.data.settings),
     period: state.period,
     dayKey: state.dayKey,
     reload,
@@ -153,17 +187,19 @@ function render() {
 
 function applyHash() {
   const raw = location.hash.replace(/^#/, '');
-  const [view, param] = raw.split('/');
+  const [name, param] = raw.split('/');
+  // The Day page is now a panel on the Dashboard; old links still work.
+  const view = name === 'day' ? 'dashboard' : name;
   if (view && VIEWS[view] && view !== state.view) leaveView();
   if (view && VIEWS[view]) state.view = view;
-  if (view === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
+  if (name === 'day' && param && /^\d{4}-\d{2}-\d{2}$/.test(param)) state.dayKey = param;
   render();
 }
 
 function navigate(view) {
   if (view !== state.view) leaveView();
   state.view = view;
-  location.hash = view === 'day' ? `day/${state.dayKey}` : view;
+  location.hash = view;
   // hashchange fires and calls render(); set it here too for the no-change case.
   render();
 }
@@ -190,9 +226,9 @@ function renderTimerChip() {
 function startChipTicking() {
   stopChipTicking();
   state.tickHandle = setInterval(() => {
-    const node = $('#chip-clock');
-    if (!node || !state.active) return;
-    node.textContent = formatClock(repo.elapsedOf(state.active));
+    if (!state.active) return;
+    const text = formatClock(repo.elapsedOf(state.active));
+    for (const node of $$('#chip-clock, .live-clock')) node.textContent = text;
   }, 1000);
 }
 
@@ -229,18 +265,23 @@ async function boot() {
   // The popup writes the timer; mirror its state here without a page reload.
   store.onChange(async (changes) => {
     if ('prefs' in changes) {
+      if (state.data) state.data.prefs = { ...state.data.prefs, ...changes.prefs.newValue };
       const next = changes.prefs.newValue?.hideBounties === true;
       if (next !== isPrivate()) {
         setPrivacy(next);
         syncPrivacyButton();
-        render();
+        if ($('.modal-backdrop')) state.stale = true;
+        else render();
       }
     }
     if (!('activeSession' in changes)) return;
     state.active = changes.activeSession.newValue ?? null;
     syncTimerChip();
-    // A finished session changes every total on screen.
-    if (!state.active) await reload();
+    // The timer bar shows START or STOP, and a finished session changes totals.
+    // An open dialog is left alone; closing it redraws from the same state.
+    if (!state.active) await loadData();
+    if ($('.modal-backdrop')) state.stale = true;
+    else render();
   });
 }
 
@@ -257,9 +298,9 @@ window.addEventListener('hashchange', applyHash);
 // background, and a tab left open overnight would otherwise still be showing
 // yesterday. Re-read on focus so the page is never quietly stale.
 window.addEventListener('focus', async () => {
-  syncTimerChip();
   try {
-    await reload();
+    await refresh();
+    syncTimerChip();
   } catch (err) {
     console.warn('[bug-hunt-tracker] refresh on focus failed', err);
   }

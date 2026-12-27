@@ -1,27 +1,28 @@
 /**
- * Goals view — monthly targets, measured automatically.
+ * Goals view — monthly targets, measured automatically. Yearly goals use the same
+ * card and form from the Year view.
  *
- * A goal belongs to one calendar month and is either TIME (hours logged) or
- * FINANCIAL (bounty actually paid). It can cover all hunting or one target.
+ * A goal is TIME (hours logged), STUDY (hours logged under Study) or FINANCIAL
+ * (bounty recorded). It can cover all hunting or one target.
  * Nothing about progress is ever typed in: it is recomputed from the sessions
  * and findings already recorded, so a goal cannot drift from the dashboard.
  */
 
 import {
   el, svgEl, money, num, toast, reportError, isPrivate, MASK, modal,
-  numberInput, programLabel,
+  numberInput, programLabel, currencyNote,
 } from '../ui.js';
 import { GOAL_TYPES, GOAL_TYPE_BY_ID, monthKeyOf } from '../../lib/models.js';
 import { formatDuration, formatMonthLong } from '../../lib/time.js';
 import {
-  goalProgress, monthTimeByProgram, monthBountyByProgram, daysInMonth,
+  goalProgress, monthTimeByProgram, monthBountyByProgram, daysInMonth, monthRange,
 } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
 import { bindDraftForm } from '../../lib/drafts.js';
 import { validateNumber, formatNumberValue } from '../../lib/numbers.js';
 import * as store from '../../lib/store.js';
 
-const ui = { editingId: null, creating: false, month: null };
+const ui = { editingId: null, creating: false, preset: null, month: null };
 
 /** 'YYYY-MM' shifted by n months. */
 function shiftMonth(monthStr, n) {
@@ -43,8 +44,90 @@ function formatPace(type, pace, currency) {
     : `${formatDuration(pace * 3600000)}/day`;
 }
 
+/** One goal with its progress. Shared by every view that shows goals. */
+export function goalCard(goal, ctx) {
+  const { programs, sessions, moneyFindings: findings, settings, reload } = ctx;
+  const currency = settings.defaultCurrency;
+  const scope = goal.type === 'study'
+    ? 'Study'
+    : programLabel(goal.programId, programs.find((p) => p.id === goal.programId)?.name, { noneLabel: 'All hunting' });
+  const p = goalProgress(goal, sessions, findings);
+  const type = GOAL_TYPE_BY_ID[goal.type];
+  const pace = formatPace(goal.type, p.pace, currency);
+  const masked = goal.type === 'money' && isPrivate();
+
+  async function removeGoal() {
+    if (!confirm('Delete this goal?')) return;
+    try {
+      await repo.deleteGoal(goal.id);
+      if (ui.editingId === goal.id) { ui.editingId = null; ui.creating = false; }
+      toast('Goal deleted');
+      await reload();
+    } catch (err) {
+      reportError(err, 'deleting goal');
+    }
+  }
+
+  // Three short lines: what and where, the bar, then the numbers.
+  return el('div', { class: 'goal-row' },
+    el('div', { class: 'goal-row-head' },
+      el('span', { class: 'goal-title truncate' },
+        `${type?.icon ?? ''} ${formatAmount(goal.type, goal.target, currency)}`),
+      el('span', { class: 'dim truncate goal-scope' }, scope),
+      p.complete ? el('span', { class: 'goal-done' }, '\u2713') : null,
+      el('button', {
+        class: 'btn-ghost btn-sm goal-act',
+        title: 'Edit goal',
+        onClick: () => { ui.editingId = goal.id; ui.creating = false; ctx.rerender(); },
+      }, 'Edit'),
+      el('button', { class: 'btn-ghost btn-sm goal-act', title: 'Delete goal', onClick: removeGoal }, '\u2715')),
+
+    el('div', { class: 'bar-track goal-bar' },
+      el('div', {
+        class: 'bar-fill',
+        style: {
+          // A financial goal's bar length is itself an amount, so privacy
+          // mode flattens it instead of drawing a readable ratio.
+          width: masked ? '0%' : `${(p.pct * 100).toFixed(1)}%`,
+          background: p.complete ? 'var(--go)' : 'var(--accent)',
+        },
+      })),
+
+    el('div', { class: 'goal-line' },
+      el('span', { class: goal.type === 'money' ? 'tone-money mono' : 'mono' },
+        formatAmount(goal.type, p.done, currency)),
+      el('span', { class: 'dim' }, ' done · '),
+      el('span', { class: 'mono' }, formatAmount(goal.type, p.remaining, currency)),
+      el('span', { class: 'dim' }, ' left · '),
+      el('span', { class: 'mono' }, masked ? MASK : `${Math.round(p.ratio * 100)}%`),
+      el('span', { class: 'dim' }, ` · ${p.daysLeft}d`),
+      el('span', { class: 'dim goal-pace' },
+        p.complete
+          ? ' · reached'
+          : (pace ? ` · needs ${pace}` : (p.daysLeft ? '' : ' · overdue'))),
+      goal.days ? el('span', { class: 'dim' }, ` · within ${goal.days}d`) : null));
+}
+
+/** Open the goal form with some choices already made. */
+export function openNewGoal(ctx, preset) {
+  ui.creating = true;
+  ui.preset = preset;
+  ui.editingId = null;
+  ctx.rerender();
+}
+
+/** Append the open goal dialog, if there is one. Call last in a view. */
+export function renderGoalDialog(root, ctx, month = monthKeyOf()) {
+  if (ui.creating) root.append(renderEditor(null, ctx, ui.preset?.month ?? month));
+  else if (ui.editingId) {
+    const goal = ctx.goals.find((g) => g.id === ui.editingId);
+    if (goal) root.append(renderEditor(goal, ctx, goal.month));
+    else ui.editingId = null;
+  }
+}
+
 export function renderGoals(root, ctx) {
-  const { programs, sessions, findings, goals, settings, prefs, reload } = ctx;
+  const { programs, sessions, moneyFindings: findings, goals, settings, prefs } = ctx;
   const currency = settings.defaultCurrency;
   const month = ui.month ?? prefs?.goalsMonth ?? monthKeyOf();
   ui.month = month;
@@ -83,67 +166,9 @@ export function renderGoals(root, ctx) {
   /* -------------------------------------------------------------- cards -- */
 
   const cards = monthGoals.length
-    ? el('div', { class: 'goal-list' }, monthGoals.map((g) => goalCard(g)))
+    ? el('div', { class: 'goal-list' }, monthGoals.map((g) => goalCard(g, ctx)))
     : el('div', { class: 'empty empty-compact' },
       `🎯  No goals for ${formatMonthLong(month)} — press "+ New Goal" to set one.`);
-
-  function goalCard(goal) {
-    const p = goalProgress(goal, sessions, findings);
-    const type = GOAL_TYPE_BY_ID[goal.type];
-    const pace = formatPace(goal.type, p.pace, currency);
-    const masked = goal.type === 'money' && isPrivate();
-
-    async function removeGoal() {
-      if (!confirm('Delete this goal?')) return;
-      try {
-        await repo.deleteGoal(goal.id);
-        if (ui.editingId === goal.id) { ui.editingId = null; ui.creating = false; }
-        toast('Goal deleted');
-        await reload();
-      } catch (err) {
-        reportError(err, 'deleting goal');
-      }
-    }
-
-    // Three short lines: what and where, the bar, then the numbers.
-    return el('div', { class: 'goal-row' },
-      el('div', { class: 'goal-row-head' },
-        el('span', { class: 'goal-title truncate' },
-          `${type?.icon ?? ''} ${formatAmount(goal.type, goal.target, currency)}`),
-        el('span', { class: 'dim truncate goal-scope' }, programName(goal.programId)),
-        p.complete ? el('span', { class: 'goal-done' }, '\u2713') : null,
-        el('button', {
-          class: 'btn-ghost btn-sm goal-act',
-          title: 'Edit goal',
-          onClick: () => { ui.editingId = goal.id; ui.creating = false; ctx.rerender(); },
-        }, 'Edit'),
-        el('button', { class: 'btn-ghost btn-sm goal-act', title: 'Delete goal', onClick: removeGoal }, '\u2715')),
-
-      el('div', { class: 'bar-track goal-bar' },
-        el('div', {
-          class: 'bar-fill',
-          style: {
-            // A financial goal's bar length is itself an amount, so privacy
-            // mode flattens it instead of drawing a readable ratio.
-            width: masked ? '0%' : `${(p.pct * 100).toFixed(1)}%`,
-            background: p.complete ? 'var(--go)' : 'var(--accent)',
-          },
-        })),
-
-      el('div', { class: 'goal-line' },
-        el('span', { class: goal.type === 'money' ? 'tone-money mono' : 'mono' },
-          formatAmount(goal.type, p.done, currency)),
-        el('span', { class: 'dim' }, ' done · '),
-        el('span', { class: 'mono' }, formatAmount(goal.type, p.remaining, currency)),
-        el('span', { class: 'dim' }, ' left · '),
-        el('span', { class: 'mono' }, masked ? MASK : `${Math.round(p.ratio * 100)}%`),
-        el('span', { class: 'dim' }, ` · ${p.daysLeft}d`),
-        el('span', { class: 'dim goal-pace' },
-          p.complete
-            ? ' · reached'
-            : (pace ? ` · needs ${pace}` : (p.daysLeft ? '' : ' · overdue'))),
-        goal.days ? el('span', { class: 'dim' }, ` · within ${goal.days}d`) : null));
-  }
 
   /* -------------------------------------------------------------- chart -- */
 
@@ -181,27 +206,23 @@ export function renderGoals(root, ctx) {
 
   // Goal list and chart sit side by side on a wide screen and stack on a
   // narrow one; only the list scrolls, never the page.
+  const note = hasBountyGoals ? currencyNote(findings, monthRange(month), { paidOnly: false }) : null;
   root.append(el('div', { class: 'fixed-view' },
     el('div', { class: 'fixed-head view-head' },
       el('div', {}, el('h2', {}, 'Goals'),
-        el('div', { class: 'dim' }, `${formatMonthLong(month)} · progress measured from your own data`)),
+        el('div', { class: 'dim' }, `${formatMonthLong(month)} · progress measured from your own data`), note),
       el('div', { class: 'goal-head-actions' },
         monthNav,
         el('button', {
           class: 'btn-primary btn-sm',
-          onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
+          onClick: () => openNewGoal(ctx, null),
         }, '+ New Goal'))),
     el('div', { class: charts.length ? 'fixed-body goals-body' : 'fixed-body' },
       goalsCard,
       charts.length ? el('div', { class: 'stack chart-stack' }, charts) : null)));
 
   // The form is a dialog, so it cannot push the content down.
-  if (ui.creating) root.append(renderEditor(null, ctx, month));
-  else if (ui.editingId) {
-    const goal = monthGoals.find((g) => g.id === ui.editingId);
-    if (goal) root.append(renderEditor(goal, ctx, month));
-    else ui.editingId = null;
-  }
+  renderGoalDialog(root, ctx, month);
 }
 
 /* --------------------------------------------------------------- chart -- */
@@ -315,7 +336,11 @@ function barRows(data, { valueWidth = 78 } = {}) {
 function renderEditor(goal, ctx, month) {
   const { programs, reload } = ctx;
   const isNew = !goal;
-  const values = goal ?? { type: 'time', target: '', programId: null, days: null };
+  const values = goal ?? {
+    type: ui.preset?.type ?? 'time', target: '', programId: null, days: null,
+  };
+  const isYear = !month.includes('-');
+  const span = isYear ? 'year' : 'month';
   const maxDays = daysInMonth(month);
 
   const typeSelect = el('select', {},
@@ -332,9 +357,9 @@ function renderEditor(goal, ctx, month) {
 
   const daysInput = numberInput({
     value: formatNumberValue(values.days),
-    placeholder: `whole month (${maxDays})`,
+    placeholder: `whole ${span} (${maxDays})`,
     integer: true,
-    title: `Finish within this many days, counted from the 1st (max ${maxDays})`,
+    title: `Finish within this many days, counted from the start of the ${span} (max ${maxDays})`,
   });
 
   const programSelect = el('select', {},
@@ -343,23 +368,26 @@ function renderEditor(goal, ctx, month) {
       .filter((p) => p.active || (values.programId ?? '') === p.id)
       .map((p) => el('option', {
         value: p.id, selected: (values.programId ?? '') === p.id || null,
-      }, p.active ? p.name : `${p.name} (inactive)`)));
+      }, p.active ? programLabel(p.id, p.name) : `${programLabel(p.id, p.name)} (inactive)`)));
 
   const targetLabel = el('label', {}, values.type === 'money' ? 'Target amount' : 'Target hours');
-  typeSelect.addEventListener('change', () => {
+  const syncType = () => {
     targetLabel.textContent = typeSelect.value === 'money' ? 'Target amount' : 'Target hours';
-  });
+    // Study time is not tied to a program.
+    programSelect.disabled = typeSelect.value === 'study';
+    if (programSelect.disabled) programSelect.value = '';
+  };
+  typeSelect.addEventListener('change', syncType);
+  syncType();
 
-  const close = () => { ui.editingId = null; ui.creating = false; ctx.rerender(); };
+  const close = () => { closeEditor(); ctx.rerender(); };
 
   const draft = bindDraftForm({
-    formId: isNew ? `goal:new:${month}` : `goal:${goal.id}`,
+    formId: isNew ? `goal:new:${month}${ui.preset?.type ? `:${ui.preset.type}` : ''}` : `goal:${goal.id}`,
     fields: {
       type: typeSelect, target: targetInput, programId: programSelect, days: daysInput,
     },
-    onRestore: () => {
-      targetLabel.textContent = typeSelect.value === 'money' ? 'Target amount' : 'Target hours';
-    },
+    onRestore: syncType,
   });
   draft.restore().then((restored) => {
     if (restored) toast('Restored your unsaved draft');
@@ -377,7 +405,7 @@ function renderEditor(goal, ctx, month) {
     const isMoney = typeSelect.value === 'money';
     const target = validateNumber(targetInput.value, {
       min: 0.01,
-      max: isMoney ? 100_000_000 : 24 * 31,
+      max: isMoney ? 100_000_000 : 24 * maxDays,
       label: isMoney ? 'Target amount' : 'Target hours',
     });
     if (!target.ok) {
@@ -406,8 +434,7 @@ function renderEditor(goal, ctx, month) {
       });
       await draft.clear();
       toast(isNew ? 'Goal created' : 'Goal updated');
-      ui.creating = false;
-      ui.editingId = null;
+      closeEditor();
       await reload();
     } catch (err) {
       reportError(err, 'saving goal');
@@ -429,7 +456,7 @@ function renderEditor(goal, ctx, month) {
           el('label', {}, 'Complete within (days)'),
           daysInput,
           el('span', { class: 'dim', style: { fontSize: '11px', marginTop: '4px', display: 'block' } },
-            `Counted from the 1st of the month. Leave blank for the whole month (${maxDays} days).`)))),
+            `Counted from the start of the ${span}. Leave blank for the whole ${span} (${maxDays} days).`)))),
     actions: [
       el('span', { style: { flex: '1' } }),
       el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),
@@ -446,5 +473,6 @@ function renderEditor(goal, ctx, month) {
  */
 export function closeEditor() {
   ui.creating = false;
+  ui.preset = null;
   ui.editingId = null;
 }

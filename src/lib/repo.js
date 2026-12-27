@@ -8,7 +8,7 @@ import * as db from './db.js';
 import * as store from './store.js';
 import {
   makeProgram, makeSession, makeFinding, makeGoal, newId, VULN_TYPES,
-  STATUS_BY_ID, SEVERITY_BY_ID,
+  STATUS_BY_ID, SEVERITY_BY_ID, GOAL_TYPE_BY_ID,
 } from './models.js';
 import { dateKey } from './time.js';
 
@@ -65,7 +65,7 @@ export async function deleteProgram(id) {
  * START. Records the start timestamp and nothing else — the whole point is
  * that pressing START costs one click and asks zero questions.
  */
-export async function startSession({ programId, activity }) {
+export async function startSession({ programId, activity, topic = '', remember = true }) {
   const running = await store.getActiveSession();
   if (running) {
     const err = new Error('A session is already running');
@@ -77,9 +77,12 @@ export async function startSession({ programId, activity }) {
     programId: programId ?? null,
     activity: activity ?? 'hunt',
     startTime: Date.now(),
+    topic: topic.trim(),
   };
   await store.setActiveSession(active);
-  await store.setPrefs({ lastProgramId: active.programId, lastActivity: active.activity });
+  // The Study page starts a fixed activity; that must not change what the popup
+  // offers for the next hunt.
+  if (remember) await store.setPrefs({ lastProgramId: active.programId, lastActivity: active.activity });
   await store.clearLastSaved();
   return active;
 }
@@ -113,6 +116,7 @@ export async function stopSession({ note = '' } = {}) {
     startTime: active.startTime,
     endTime,
     note,
+    topic: active.topic,
   });
   await db.put(db.STORE.SESSIONS, session);
   await store.clearActiveSession();
@@ -152,10 +156,29 @@ export async function sessionsForDay(key) {
   return rows.sort((a, b) => a.startTime - b.startTime);
 }
 
+/** Reject times that cannot have happened. */
+function assertSessionTimes({ startTime, endTime }) {
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime <= startTime) {
+    throw new Error('The end time must be after the start time');
+  }
+  if (endTime > Date.now()) throw new Error('A session cannot end in the future');
+}
+
+/** Add a session by hand, for time the timer missed. */
+export async function createSession(input) {
+  assertSessionTimes(input);
+  const session = makeSession(input);
+  await db.put(db.STORE.SESSIONS, session);
+  return session;
+}
+
 export async function updateSession(id, patch) {
   const existing = await db.get(db.STORE.SESSIONS, id);
   if (!existing) throw new Error('Session not found');
-  const merged = makeSession({ ...existing, ...patch });
+  // The day follows the start time, so moving a session moves its day too.
+  const date = 'startTime' in patch ? null : existing.date;
+  const merged = makeSession({ ...existing, date, ...patch });
+  if ('startTime' in patch || 'endTime' in patch) assertSessionTimes(merged);
   merged.createdAt = existing.createdAt;
   await db.put(db.STORE.SESSIONS, merged);
   return merged;
@@ -277,8 +300,8 @@ export async function getGoal(id) {
 export async function saveGoal(input) {
   const target = Number(input.target);
   if (!target || target <= 0) throw new Error('Target must be a positive number');
-  if (!input.month || !/^\d{4}-\d{2}$/.test(input.month)) throw new Error('A month is required');
-  if (input.type !== 'time' && input.type !== 'money') throw new Error('Pick a goal type');
+  if (!input.month || !/^\d{4}(-\d{2})?$/.test(input.month)) throw new Error('A month or year is required');
+  if (!GOAL_TYPE_BY_ID[input.type]) throw new Error('Pick a goal type');
 
   const existing = input.id ? await getGoal(input.id) : null;
   const goal = makeGoal({ ...existing, ...input, target });

@@ -359,8 +359,8 @@ function watchApp(p) {
 }
 watchApp(app);
 
-await check('the dashboard renders every KPI', async () => {
-  await app.goto(appUrl(session.id, '#dashboard'));
+await check('analytics renders every KPI', async () => {
+  await app.goto(appUrl(session.id, '#analytics'));
   await app.waitForSelector('.stat-grid .stat');
   await app.click('.period-btn:text("All Time")');
   await app.waitForTimeout(150);
@@ -420,9 +420,9 @@ await check('the monthly rollup lists months', async () => {
   assert.ok(rows >= 1, 'expected at least one month');
 });
 
-/* 6. Day view -------------------------------------------------------------- */
+/* 6. A day's sessions -------------------------------------------------------------- */
 
-await check('the day view lists the raw sessions', async () => {
+await check('an old #day link opens the session list on the dashboard', async () => {
   await app.goto(appUrl(session.id, '#day'));
   await app.waitForSelector('.session-list, .empty');
   const days = await app.$$eval('.day-picker option', (ns) => ns.map((n) => n.value));
@@ -437,7 +437,7 @@ await check('the day view lists the raw sessions', async () => {
 });
 
 await check('day totals equal the sum of that day\'s sessions', async () => {
-  const total = await app.$eval('.stat-grid .stat:first-child .stat-value', (n) => n.textContent);
+  const total = await app.$eval('.day-total', (n) => n.textContent);
   const parse = (s) => {
     const h = /(\d+)h/.exec(s); const m = /(\d+)m/.exec(s);
     return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0);

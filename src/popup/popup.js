@@ -15,12 +15,12 @@ import {
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
 import {
-  SEVERITIES, VULN_TYPES, PLATFORMS,
+  SEVERITIES, VULN_TYPES, PLATFORMS, STUDY_ACTIVITY,
 } from '../lib/models.js';
 import {
   formatClock, formatDuration, formatDayLong, formatTimeOfDay, dateKey, parseDateInput,
 } from '../lib/time.js';
-import { dayReport, currentStreak } from '../lib/analytics.js';
+import { dayReport, currentStreak, convertFindings, knownTopics } from '../lib/analytics.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -116,6 +116,17 @@ function buildTypeCombo(settings) {
   host.appendChild(combo.wrap);
 }
 
+/** The study topic, suggesting the ones used before. */
+async function buildTopicCombo() {
+  const combo = combobox({ options: knownTopics(await repo.listSessions()), placeholder: 'What are you studying?' });
+  combo.input.id = 'topic';
+  $('topic-host').replaceChildren(combo.wrap);
+}
+
+function syncTopicField() {
+  $('topic-field').hidden = $('activity').value !== STUDY_ACTIVITY;
+}
+
 /* -------------------------------------------------------------- privacy -- */
 
 function syncPrivacyButton() {
@@ -125,8 +136,8 @@ function syncPrivacyButton() {
   btn.classList.toggle('is-on', state.hideBounties);
   btn.setAttribute('aria-pressed', String(state.hideBounties));
   btn.title = state.hideBounties
-    ? 'Amounts and target names hidden — click to show'
-    : 'Hide bounty amounts and target names';
+    ? 'Amounts, target names and finding titles hidden — click to show'
+    : 'Hide amounts, target names and finding titles';
   btn.textContent = state.hideBounties ? '\u25CE' : '\u25C9';
 }
 
@@ -164,6 +175,7 @@ function renderActivityOptions(selected) {
     .filter((a) => !a.archived)
     .map((a) => ({ value: a.id, label: a.label }));
   fillSelect($('activity'), items, selected);
+  syncTopicField();
 }
 
 function programName(id) {
@@ -188,7 +200,7 @@ function renderRunning() {
   const sep = document.createElement('span');
   sep.className = 'sep';
   sep.textContent = '·';
-  ctx.append(sep, activityLabel(active.activity));
+  ctx.append(sep, activityLabel(active.activity), active.topic ? ` · ${active.topic}` : '');
   $('running-since').textContent = `Started ${formatTimeOfDay(active.startTime)}`;
   tick();
   startTicking();
@@ -235,7 +247,7 @@ async function renderSavedBanner() {
 async function renderToday() {
   const today = dateKey();
   const [sessions, findings] = await Promise.all([repo.sessionsForDay(today), repo.listFindings()]);
-  const report = dayReport(today, sessions, findings, state.settings.activities);
+  const report = dayReport(today, sessions, convertFindings(findings, state.settings), state.settings.activities);
   const allSessions = await repo.listSessions();
 
   $('today-date').textContent = formatDayLong(today);
@@ -285,7 +297,10 @@ async function onStart() {
   try {
     const programId = $('program').value || null;
     const activity = $('activity').value;
-    state.active = await repo.startSession({ programId, activity });
+    state.active = await repo.startSession({
+      programId, activity, topic: activity === STUDY_ACTIVITY ? $('topic').value : '',
+    });
+    $('topic').value = '';
     await render();
   } catch (err) {
     fail(err, 'starting session');
@@ -466,6 +481,7 @@ async function boot() {
 
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
     buildTypeCombo(settings);
+    await buildTopicCombo();
 
     await render();
   } catch (err) {
@@ -482,7 +498,10 @@ $('np-cancel').addEventListener('click', () => toggleProgramForm(false));
 $('program-form').addEventListener('submit', onSaveProgram);
 
 $('program').addEventListener('change', (e) => store.setPrefs({ lastProgramId: e.target.value || null }));
-$('activity').addEventListener('change', (e) => store.setPrefs({ lastActivity: e.target.value }));
+$('activity').addEventListener('change', (e) => {
+  syncTopicField();
+  store.setPrefs({ lastActivity: e.target.value });
+});
 
 $('privacy-toggle').addEventListener('click', togglePrivacy);
 $('add-finding').addEventListener('click', openFindingSheet);

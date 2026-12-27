@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bug Hunt Tracker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Low-friction personal bug bounty tracker: one-tap session timer, programs, findings and automatic analytics. 100% local.",
   "permissions": ["storage", "alarms", "unlimitedStorage"],
   "action": {
