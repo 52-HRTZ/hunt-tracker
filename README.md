@@ -7,21 +7,27 @@ and monthly rollups, `$`/focused hour, hours per finding, time-to-triage — is
 derived from that raw data automatically. No backend, no account, no cloud:
 all data lives in this browser profile's IndexedDB.
 
-```
-BUG HUNT TRACKER              HUNTING                Session saved ✓
-Program  [ Target  ▼ ]      01:42:31               1h 42m
-Activity [ Hunt      ▼ ]      Target · Hunt         September 6
-                                                     [ START AGAIN ]
-        START                     STOP
-```
+![The Study page and the popup of a fresh install, in the 52_hz theme](docs/hero.png)
+
+- **One-tap timer** in the popup, with a live clock on the toolbar badge.
+- **Programs, findings, study time and goals**, each on its own page, with a map of the whole year.
+- **15 ready themes** in four glass styles, and every colour can be changed.
+- **Privacy mode** hides amounts, names and hours before you share your screen.
+- **Automatic weekly backup** to a file on your own computer.
+
+![Six of the ready themes](docs/themes.png)
 
 ## Install (unpacked)
 
-1. Open `chrome://extensions`
-2. Enable **Developer mode** (top right)
-3. Click **Load unpacked**
-4. Select the `bug-hunt-tracker/` directory (the one containing `manifest.json`)
-5. Pin the extension so the toolbar icon — and the running-timer badge — stays visible
+1. On GitHub, click **Code → Download ZIP** and unzip it, or clone the repository
+2. Open `chrome://extensions` (Chrome 111 or newer)
+3. Enable **Developer mode** (top right)
+4. Click **Load unpacked**
+5. Select the unzipped folder, the one containing `manifest.json`
+6. Pin the extension so the toolbar icon — and the running-timer badge — stays visible
+
+To update, replace the files in that same folder and press **Reload** on the
+extension's card. Your data stays, but save a backup first (⚙ → **Backup & export**).
 
 There is no build step. The source is plain ES modules; what you load is what runs.
 
@@ -158,10 +164,11 @@ src/lib/backup.js             JSON/CSV export, JSON import
 src/lib/autobackup.js         the weekly backup file and its reminder
 src/background/service-worker.js   badge only; not the timekeeper
 src/popup/                    the START/STOP hot path
+src/styles/                   shared look of the popup and the pages, and the 52_hz sky
 src/app/                      dashboard, study, findings, programs, goals, year, analytics, theme, settings
 ```
 
-## Limitations (V1)
+## Limitations
 
 - Single browser profile; no sync between machines (export/import is the bridge).
 - Exchange rates are typed by hand (⚙ → General) and apply to all dates.
