@@ -21,7 +21,6 @@ const DEFAULT_PREFS = {
   // the point is screenshotting your hours without showing your earnings.
   hideBounties: false,
   // How the Findings list is divided: 'month' or 'quarter'.
-  findingsGroup: 'month',
   // The month the Goals view is looking at. null = the current month.
   goalsMonth: null,
 };

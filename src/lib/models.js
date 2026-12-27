@@ -63,16 +63,40 @@ export const SEVERITIES = [
 export const SEVERITY_BY_ID = Object.fromEntries(SEVERITIES.map((s) => [s.id, s]));
 
 /** Suggested vulnerability types. Free text is always allowed — this is only a datalist. */
-export const VULN_TYPES = [
-  // The ten most reported come first: they are the one-click choices.
+/** Bug types by family, the most reported first in each. */
+export const VULN_GROUPS = [
+  {
+    label: 'Access',
+    types: ['IDOR', 'Access Control', 'Auth Bypass', 'Account Takeover', 'Privilege Escalation',
+      '2FA Bypass', 'Password Reset Flaw', 'OAuth Misconfiguration', 'JWT', 'Session Management'],
+  },
+  {
+    label: 'Injection',
+    types: ['XSS', 'SQL Injection', 'RCE', 'Command Injection', 'SSTI', 'XXE', 'HTML Injection',
+      'NoSQL Injection', 'CRLF Injection', 'Prototype Pollution', 'Prompt Injection'],
+  },
+  {
+    label: 'Server',
+    types: ['SSRF', 'LFI / Path Traversal', 'File Upload', 'Insecure Deserialization',
+      'HTTP Request Smuggling', 'Cache Poisoning', 'Host Header Injection', 'Subdomain Takeover'],
+  },
+  {
+    label: 'Browser',
+    types: ['CSRF', 'Open Redirect', 'CORS Misconfiguration', 'Clickjacking', 'postMessage'],
+  },
+  {
+    label: 'Logic & data',
+    types: ['Information Disclosure', 'Business Logic', 'Race Condition', 'Exposed Secrets',
+      'Rate Limiting', 'Mass Assignment', 'GraphQL', 'Denial of Service'],
+  },
+];
+
+/** Every built-in type. The ten most reported come first: the popup offers those. */
+export const VULN_TYPES = [...new Set([
   'XSS', 'IDOR', 'SSRF', 'SQL Injection', 'RCE', 'CSRF', 'Auth Bypass',
   'Access Control', 'Open Redirect', 'Information Disclosure',
-  'Account Takeover', 'Business Logic', 'Cache Poisoning', 'Clickjacking',
-  'Command Injection', 'CORS Misconfiguration', 'File Upload', 'GraphQL',
-  'HTTP Request Smuggling', 'Insecure Deserialization', 'JWT', 'LFI / Path Traversal',
-  'OAuth Misconfiguration', 'Privilege Escalation', 'Prototype Pollution',
-  'Race Condition', 'Rate Limiting', 'SSTI', 'Subdomain Takeover', 'XXE',
-];
+  ...VULN_GROUPS.flatMap((g) => g.types),
+])];
 
 export const PLATFORMS = ['HackerOne', 'Bugcrowd', 'Intigriti', 'YesWeHack', 'Synack', 'Private', 'Self-hosted', 'Other'];
 

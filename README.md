@@ -35,7 +35,7 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Yearly goals and the year in review | Year |
 | Add a program | Popup `+` next to the program picker, or Programs page |
 | Log a finding | Popup **+ Finding** — title only is enough |
-| See findings by month or quarter | Dashboard → Findings → **Monthly / Quarterly** |
+| See findings by quarter, month, week or day | Dashboard → Findings → pick a quarter, then a month, **W1–W6** or a day |
 | Update a status or bounty | Dashboard → Findings → click the finding |
 | See a day's sessions | Dashboard → Sessions |
 | Every breakdown | Analytics |

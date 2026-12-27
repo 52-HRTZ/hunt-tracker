@@ -16,7 +16,7 @@ import {
   STUDY_ACTIVITY, VULN_TYPES,
 } from './models.js';
 import {
-  MS, addDays, dateKey, dateKeyToTs, monthKey, dayKeyRange, hoursOf, formatMonthLong,
+  MS, addDays, dateKey, dateKeyToTs, monthKey, dayKeyRange, hoursOf, formatMonthLong, formatDayLong, formatDayShort,
   startOfDay, endOfDay, startOfWeek, startOfMonth, startOfQuarter, startOfYear,
 } from './time.js';
 
@@ -229,26 +229,43 @@ export function quickTypes(findings, limit = 10) {
 }
 
 /**
- * Split findings by the month or quarter they were discovered in, keeping the
- * order they arrive in. Periods with no findings are not listed.
+ * One year of findings as quarters > months > weeks > days, by discovery date.
+ *
+ * Each level is { key, label, findings }, newest finding first. Weeks are
+ * clipped to their month, so a month's weeks always add up to the month.
  */
-export function groupByPeriod(findings, by = 'month') {
-  const groups = new Map();
-  for (const f of findings) {
-    const month = monthKey(f.createdAt);
-    const [year, m] = month.split('-').map(Number);
-    const q = Math.ceil(m / 3);
-    const key = by === 'quarter' ? `${year}-Q${q}` : month;
-    if (!groups.has(key)) {
-      groups.set(key, {
-        key,
-        label: by === 'quarter' ? `Q${q} ${year}` : formatMonthLong(month),
-        findings: [],
-      });
-    }
-    groups.get(key).findings.push(f);
+export function findingsCalendar(findings, year, weekStartsOn = 1) {
+  const byDay = new Map();
+  for (const f of [...findings].sort((a, b) => (b.createdAt - a.createdAt) || (b.ref - a.ref))) {
+    const key = dateKey(f.createdAt);
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(f);
   }
-  return [...groups.values()];
+  const newestFirst = (parts) => [...parts].reverse().flatMap((p) => p.findings);
+
+  const monthOf = (index) => {
+    const key = `${year}-${String(index + 1).padStart(2, '0')}`;
+    const last = dateKey(new Date(year, index + 1, 0).getTime());
+    const weeks = [];
+    for (const day of dayKeyRange(`${key}-01`, last)) {
+      const weekday = new Date(dateKeyToTs(day)).getDay();
+      if (!weeks.length || weekday === weekStartsOn) weeks.push({ days: [] });
+      weeks.at(-1).days.push({ key: day, label: formatDayLong(day), findings: byDay.get(day) ?? [] });
+    }
+    for (const week of weeks) {
+      const from = week.days[0].key;
+      const to = week.days.at(-1).key;
+      week.key = `week-${from}`;
+      week.label = from === to ? formatDayShort(from) : `${formatDayShort(from)} – ${Number(to.slice(8))}`;
+      week.findings = newestFirst(week.days);
+    }
+    return { key, label: formatMonthLong(key), weeks, findings: newestFirst(weeks) };
+  };
+
+  return [0, 1, 2, 3].map((q) => {
+    const months = [0, 1, 2].map((m) => monthOf(q * 3 + m));
+    return { key: `${year}-Q${q + 1}`, label: `Q${q + 1} ${year}`, months, findings: newestFirst(months) };
+  });
 }
 
 export function bySeverity(findings) {

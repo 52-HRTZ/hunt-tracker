@@ -14,7 +14,12 @@ export function el(tag, attrs = {}, ...children) {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'class') node.className = value;
-    else if (key === 'style' && typeof value === 'object') Object.assign(node.style, value);
+    else if (key === 'style' && typeof value === 'object') {
+      for (const [prop, v] of Object.entries(value)) {
+        if (prop.startsWith('--')) node.style.setProperty(prop, v); // custom properties need the setter
+        else node.style[prop] = v;
+      }
+    }
     else if (key === 'dataset') Object.assign(node.dataset, value);
     else if (key.startsWith('on') && typeof value === 'function') {
       node.addEventListener(key.slice(2).toLowerCase(), value);
@@ -360,7 +365,8 @@ export function combobox({
   options = [],
   placeholder = '',
   onChange = null,
-  maxVisible = 40,
+  maxVisible = 60,
+  openOnFocus = true,
 } = {}) {
   const input = el('input', {
     type: 'text',
@@ -476,10 +482,10 @@ export function combobox({
     place();
   };
 
-  input.addEventListener('focus', open);
+  if (openOnFocus) input.addEventListener('focus', open);
   // Clicking an already-focused field fires no focus event, so without this a
   // menu closed by Enter or Escape could not be reopened by clicking.
-  input.addEventListener('click', open);
+  if (openOnFocus) input.addEventListener('click', open);
   input.addEventListener('input', open);
   input.addEventListener('blur', () => setTimeout(close, 120));
   input.addEventListener('keydown', (e) => {
@@ -511,6 +517,33 @@ export function quickPicks(combo, choices) {
   combo.input.addEventListener('input', sync);
   sync();
   return { wrap: el('div', { class: 'quick-picks' }, buttons), sync };
+}
+
+/**
+ * A row of buttons in place of a dropdown with a few options. The select stays
+ * as the hidden field that holds the value, so drafts and saving are unchanged.
+ * Call sync() after setting the select from code.
+ */
+export function segmented(select, items) {
+  select.hidden = true;
+  const buttons = items.map((item) => el('button', {
+    type: 'button',
+    class: 'segment',
+    style: { '--tone': item.color },
+    title: item.title ?? item.label,
+    onClick: () => {
+      select.value = item.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      sync();
+    },
+  }, item.label));
+  const sync = () => buttons.forEach((b, i) => {
+    const on = items[i].id === select.value;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  sync();
+  return { wrap: el('div', {}, select, el('div', { class: 'segments' }, buttons)), sync };
 }
 
 /* --------------------------------------------------------------- modal -- */

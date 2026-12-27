@@ -1,5 +1,6 @@
 /**
- * Findings view — list, editor and audit trail.
+ * Findings view — a year of quarters that opens down to the day, editor and
+ * audit trail.
  *
  * A finding is created with almost nothing (title only) and grows over days:
  * status moves, a bounty lands. Every one of those edits is recorded in
@@ -8,15 +9,15 @@
 
 import {
   el, clear, sectionCard, table, money, pill, toast, reportError, coarseDuration,
-  combobox, modal, programLabel, numberInput, findingTitle, isPrivate, MASK, quickPicks, currencyNote, maskDetail,
+  combobox, modal, programLabel, numberInput, findingTitle, isPrivate, MASK, quickPicks, segmented,
+  currencyNote, maskDetail,
 } from '../ui.js';
 import {
-  FINDING_STATUSES, SEVERITIES, VULN_TYPES, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
+  FINDING_STATUSES, SEVERITIES, VULN_TYPES, VULN_GROUPS, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
-import { formatDayLong, formatDayShort, dateKey, parseDateInput } from '../../lib/time.js';
-import { reportedAt, triagedAt, paidAtOf, sumMoney, groupByPeriod, quickTypes } from '../../lib/analytics.js';
+import { formatDayLong, formatDayShort, dateKey, dateKeyToTs, monthKey, parseDateInput } from '../../lib/time.js';
+import { reportedAt, triagedAt, paidAtOf, sumMoney, findingsCalendar } from '../../lib/analytics.js';
 import * as repo from '../../lib/repo.js';
-import * as store from '../../lib/store.js';
 import { bindDraftForm } from '../../lib/drafts.js';
 
 const FIELD_LABELS = {
@@ -31,10 +32,13 @@ const FIELD_LABELS = {
 };
 
 /** Local UI state that must survive a re-render of the list. */
-const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false, scrollTop: 0, collapsed: new Set() };
+const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false, scrollTop: 0,
+  // The open year and quarter, and the month, week or day picked inside it.
+  // An undefined quarter means "wherever the newest finding is"; null is closed.
+  year: null, quarter: undefined, scope: null };
 
 export function renderFindings(root, ctx) {
-  const { programs, findings, moneyFindings, settings, prefs } = ctx;
+  const { programs, findings, moneyFindings, settings } = ctx;
   const currency = settings.defaultCurrency;
   const programName = (id) => programLabel(id, programs.find((p) => p.id === id)?.name, { noneLabel: '—' });
 
@@ -46,8 +50,8 @@ export function renderFindings(root, ctx) {
   /* ---------------------------------------------------------- filtering -- */
   // Filtering redraws the list only. Redrawing the whole view would replace the
   // search box being typed in, and drop its focus after every letter.
-  const pane = el('div', { class: 'scroll-pane' });
-  const totals = el('div', { class: 'panel-actions dim findings-totals' });
+  const pane = el('div', { class: 'scroll-pane findings-pane' });
+  const yearNav = el('div', { class: 'day-nav' });
   const amounts = new Map(moneyFindings.map((f) => [f.id, f.bounty]));
 
   const visibleFindings = () => {
@@ -55,7 +59,7 @@ export function renderFindings(root, ctx) {
     return ordered.filter((f) => {
       if (ui.statusFilter !== 'all' && f.status !== ui.statusFilter) return false;
       if (ui.programFilter !== 'all' && (f.programId ?? '') !== ui.programFilter) return false;
-      if (search && !`${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
+      if (search && !`#${f.ref} ${f.title} ${f.type}`.toLowerCase().includes(search)) return false;
       return true;
     });
   };
@@ -87,8 +91,13 @@ export function renderFindings(root, ctx) {
       onClick: () => { ui.creating = true; ui.editingId = null; ctx.rerender(); },
     }, '+ New finding'));
 
-  /* --------------------------------------------------------------- list -- */
-  const rowOf = (f) => {
+  /* ----------------------------------------------------------- calendar -- */
+  const thisYear = new Date().getFullYear();
+  const yearOf = (f) => new Date(f.createdAt).getFullYear();
+  const firstYear = ordered.length ? yearOf(ordered.at(-1)) : thisYear;
+  if (ui.year == null) ui.year = ordered.length ? yearOf(ordered[0]) : thisYear;
+
+  const cardOf = (f) => {
     const st = STATUS_BY_ID[f.status];
     const sv = SEVERITY_BY_ID[f.severity];
     const day = dateKey(f.createdAt);
@@ -97,78 +106,152 @@ export function renderFindings(root, ctx) {
       style: { borderLeftColor: sv?.color ?? 'var(--line)' },
       onClick: () => { ui.editingId = f.id; ui.creating = false; ctx.rerender(); },
     },
-      el('span', { class: 'finding-date dim', title: formatDayLong(day) }, formatDayShort(day)),
-      el('span', { class: 'finding-main' },
+      el('span', { class: 'finding-line' },
         el('span', { class: 'finding-title truncate', title: findingTitle(f) }, findingTitle(f)),
-        el('span', { class: 'finding-meta dim truncate' },
-          el('span', { class: 'finding-ref mono' }, `#${f.ref}`),
-          [f.type, f.programId ? programName(f.programId) : null].filter(Boolean).map((t) => ` · ${t}`))),
-      el('span', { class: 'finding-severity', style: { color: sv?.color ?? null } }, sv?.label ?? f.severity),
-      el('span', { class: 'finding-status' }, pill(st?.label ?? f.status, st?.color ?? '#64748b')),
-      el('span', { class: `finding-bounty mono ${f.status === 'paid' && f.bounty ? 'tone-money' : 'dim'}` },
-        f.bounty ? money(f.bounty, f.currency) : '—'));
+        el('span', { class: `finding-bounty mono ${f.status === 'paid' && f.bounty ? 'tone-money' : 'dim'}` },
+          f.bounty ? money(f.bounty, f.currency) : '')),
+      el('span', { class: 'finding-meta dim truncate' },
+        el('span', { class: 'finding-ref mono' }, `#${f.ref}`),
+        [f.type, f.programId ? programName(f.programId) : null].filter(Boolean).map((t) => ` · ${t}`)),
+      el('span', { class: 'finding-line' },
+        el('span', { class: 'finding-date dim', title: formatDayLong(day) },
+          yearOf(f) === thisYear ? formatDayShort(day) : formatDayLong(day)),
+        el('span', { class: 'finding-severity', style: { color: sv?.color ?? null } }, sv?.label ?? f.severity),
+        pill(st?.label ?? f.status, st?.color ?? '#64748b')));
   };
 
-  const countText = (list) => {
+  const count = (list) => `${list.length} finding${list.length === 1 ? '' : 's'}`;
+  const paidText = (list) => {
     const paid = list.filter((f) => f.status === 'paid');
-    return [
-      `${list.length} finding${list.length === 1 ? '' : 's'}`,
-      ...(paid.length ? [`${paid.length} paid`, money(sumMoney(paid.map((f) => amounts.get(f.id))), currency)] : []),
-    ].join(' · ');
+    return paid.length ? `${paid.length} paid · ${money(sumMoney(paid.map((f) => amounts.get(f.id))), currency)}` : null;
   };
+  const countText = (list) => [count(list), paidText(list)].filter(Boolean).join(' · ');
+
+  /** Redraw after a pick, leaving keyboard focus on the thing picked. */
+  const pick = (change, key) => {
+    Object.assign(ui, change);
+    refresh();
+    pane.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+  };
+
+  const quarterCard = (q, index, open) => {
+    const start = new Date(ui.year, index * 3, 1).getTime();
+    return el('button', {
+      class: `quarter-card${open ? ' is-open' : ''}${q.findings.length ? '' : ' is-empty'}`,
+      dataset: { key: q.key },
+      'aria-expanded': String(open),
+      disabled: start > Date.now() || null,
+      onClick: () => pick({ quarter: open ? null : q.key, scope: null }, q.key),
+    },
+      el('span', { class: 'quarter-head' },
+        el('span', { class: 'quarter-name' }, `Q${index + 1}`),
+        el('span', { class: 'dim' }, q.months.map((m) => m.label.slice(0, 3)).join(' · '))),
+      el('span', { class: 'quarter-count' }, el('strong', {}, String(q.findings.length)),
+        q.findings.length === 1 ? ' finding' : ' findings'),
+      el('span', { class: 'severity-strip' }, SEVERITIES.map((s) => {
+        const n = q.findings.filter((f) => f.severity === s.id).length;
+        return n ? el('span', { title: `${n} ${s.label}`, style: { flexGrow: String(n), background: s.color } }) : null;
+      })),
+      el('span', { class: 'quarter-paid dim' }, paidText(q.findings) ?? 'Nothing paid'));
+  };
+
+  const monthCard = (month, scopeKey) => {
+    const scopeButton = (part, cls, label, attrs = {}) => el('button', {
+      class: `${cls}${part.key === scopeKey ? ' is-on' : ''}`,
+      dataset: { key: part.key },
+      title: `${part.label}: ${count(part.findings)}`,
+      'aria-pressed': String(part.key === scopeKey),
+      disabled: !part.findings.length || null,
+      onClick: () => pick({ scope: part.key }, part.key),
+      ...attrs,
+    }, label);
+    const dayCell = (day) => {
+      const worst = SEVERITIES.find((s) => day.findings.some((f) => f.severity === s.id));
+      return scopeButton(day, 'cal-day', [
+        String(Number(day.key.slice(8))),
+        day.findings.length > 1 ? el('span', { class: 'cal-count' }, String(day.findings.length)) : null,
+      ], { style: worst ? { '--tone': worst.color } : {} });
+    };
+    const column = (key) => (new Date(dateKeyToTs(key)).getDay() - settings.weekStartsOn + 7) % 7;
+
+    return el('div', { class: 'month-card' },
+      scopeButton(month, 'month-name', [
+        el('strong', {}, month.label.split(' ')[0]), el('span', { class: 'dim' }, count(month.findings))]),
+      el('div', { class: 'cal-grid' },
+        el('span', {}),
+        [0, 1, 2, 3, 4, 5, 6].map((i) => el('span', { class: 'cal-head dim' }, 'SMTWTFS'[(i + settings.weekStartsOn) % 7])),
+        month.weeks.flatMap((week, i) => [
+          scopeButton(week, 'cal-week', `W${i + 1}`),
+          ...Array.from({ length: column(week.days[0].key) }, () => el('span', {})),
+          ...week.days.map(dayCell),
+          ...Array.from({ length: 6 - column(week.days.at(-1).key) }, () => el('span', {})),
+        ])));
+  };
+
+  const cards = (list) => el('div', { class: 'finding-cards' }, list.map(cardOf));
 
   function refresh() {
+    const top = pane.scrollTop;
     const visible = visibleFindings();
-    const by = prefs.findingsGroup;
     clear(pane);
-    if (!visible.length) {
-      pane.append(el('div', { class: 'empty' }, findings.length
-        ? 'No findings match these filters' : 'No findings yet — create one when you find something'));
-    }
-    for (const group of groupByPeriod(visible, by)) {
-      const section = el('details', { class: 'finding-group', open: !ui.collapsed.has(group.key) },
-        el('summary', { class: 'finding-group-head' },
-          el('span', { class: 'finding-group-name' }, group.label),
-          el('span', { class: 'dim' }, countText(group.findings))),
-        el('div', { class: 'finding-rows' }, group.findings.map(rowOf)));
-      section.addEventListener('toggle', () => {
-        if (section.open) ui.collapsed.delete(group.key); else ui.collapsed.add(group.key);
-      });
-      pane.append(section);
-    }
-    totals.textContent = visible.length === findings.length
-      ? countText(visible) : `${visible.length} of ${findings.length} shown · ${countText(visible)}`;
-    for (const btn of groupBar.children) btn.classList.toggle('is-active', btn.dataset.by === by);
-  }
 
-  const groupBar = el('div', { class: 'period-bar' },
-    [['month', 'Monthly'], ['quarter', 'Quarterly']].map(([by, label]) => el('button', {
-      class: 'period-btn',
-      dataset: { by },
-      onClick: () => {
-        prefs.findingsGroup = by;
-        refresh();
-        store.setPrefs({ findingsGroup: by })
-          .catch((err) => console.warn('[bug-hunt-tracker] could not persist grouping', err));
-      },
-    }, label)));
+    // A search looks through every year, so its matches replace the calendar.
+    const searching = Boolean(ui.search.trim());
+    clear(yearNav);
+    if (!searching) {
+      const go = (year) => { Object.assign(ui, { year, quarter: undefined, scope: null }); refresh(); };
+      yearNav.append(
+        el('button', { class: 'btn-ghost btn-sm', title: 'Previous year', disabled: ui.year <= firstYear || null, onClick: () => go(ui.year - 1) }, '←'),
+        el('strong', { class: 'findings-year' }, String(ui.year)),
+        el('button', { class: 'btn-ghost btn-sm', title: 'Next year', disabled: ui.year >= thisYear || null, onClick: () => go(ui.year + 1) }, '→'),
+        el('span', { class: 'dim' }, countText(visible.filter((f) => yearOf(f) === ui.year))));
+    } else {
+      yearNav.append(el('span', { class: 'dim' }, `${countText(visible)} across all dates`));
+    }
+
+    if (searching) {
+      pane.append(visible.length ? cards(visible) : el('div', { class: 'empty' }, 'No findings match these filters'));
+      return;
+    }
+
+    const quarters = findingsCalendar(visible, ui.year, settings.weekStartsOn);
+    const newest = quarters.findLast((q) => q.findings.length);
+    const open = ui.quarter === undefined ? newest : quarters.find((q) => q.key === ui.quarter);
+    pane.append(el('div', { class: 'quarter-grid' }, quarters.map((q, i) => quarterCard(q, i, q === open))));
+
+    if (!findings.length) {
+      pane.append(el('div', { class: 'empty' }, 'No findings yet — create one when you find something'));
+    } else if (open) {
+      const parts = [open, ...open.months, ...open.months.flatMap((m) => m.weeks),
+        ...open.months.flatMap((m) => m.weeks.flatMap((w) => w.days))].filter((p) => p.findings.length);
+      // Start on the newest month: a whole quarter is a long list again.
+      const scope = parts.find((p) => p.key === ui.scope) ?? open.months.findLast((m) => m.findings.length) ?? open;
+      pane.append(
+        el('div', { class: 'month-grid' }, open.months.map((m) => monthCard(m, scope.key))),
+        el('div', { class: 'scope-head' },
+          el('h3', { class: 'scope-name' }, scope.label),
+          el('span', { class: 'dim' }, countText(scope.findings)),
+          scope !== open && open.findings.length > scope.findings.length ? el('button', {
+            class: 'btn-ghost btn-sm', onClick: () => pick({ scope: open.key }, open.key),
+          }, `Show all of ${open.label.slice(0, 2)}`) : null),
+        scope.findings.length ? cards(scope.findings) : el('div', { class: 'empty' },
+          visible.length === findings.length ? 'No findings in this quarter' : 'No findings match these filters'));
+    } else if (!newest) {
+      pane.append(el('div', { class: 'empty' },
+        visible.length === findings.length ? 'No findings in this year' : 'No findings match these filters'));
+    }
+    pane.scrollTop = top;
+  }
   refresh();
 
-  // The page never scrolls: the head is pinned and the list owns the only
+  // The page never scrolls: the head is pinned and the pane owns the only
   // scrollbar, so "+ New finding" is always one click away.
-  const listCard = el('section', { class: 'panel panel-fill' },
-    el('div', { class: 'panel-head' },
-      totals,
-      groupBar),
-    pane);
-
   root.append(el('div', { class: 'fixed-view' },
     el('div', { class: 'fixed-head view-head' },
-      el('div', {}, el('h2', {}, 'Findings'),
-        el('div', { class: 'dim' }, 'By discovery date, newest first'),
+      el('div', {}, el('h2', {}, 'Findings'), yearNav,
         currencyNote(moneyFindings, { from: 0, to: Number.MAX_SAFE_INTEGER })),
       filters),
-    el('div', { class: 'fixed-body' }, listCard)));
+    el('div', { class: 'fixed-body' }, pane)));
 
   // Opening or closing a finding redraws the view; stay where the user was.
   pane.scrollTop = ui.scrollTop;
@@ -221,10 +304,12 @@ function renderEditor(finding, ctx) {
   const typeCombo = combobox({
     value: values.type ?? '',
     options: vulnTypeOptions(settings),
-    placeholder: 'Type to search or enter your own',
+    placeholder: 'Pick one below, or type your own',
+    // The common types are laid out under the field; a menu would cover them.
+    openOnFocus: false,
   });
   const typeInput = typeCombo.input;
-  const typePicks = quickPicks(typeCombo, quickTypes(ctx.findings));
+  const typeBoard = vulnTypeBoard(typeCombo, settings, isNew || !values.type);
   const programSelect = el('select', {},
     el('option', { value: '' }, 'No program'),
     programs.map((p) => {
@@ -235,6 +320,9 @@ function renderEditor(finding, ctx) {
     }));
   const severitySelect = el('select', {},
     SEVERITIES.map((s) => el('option', { value: s.id, selected: values.severity === s.id || null }, s.label)));
+  const severityPicker = segmented(severitySelect, SEVERITIES.map((s) => ({
+    ...s, label: s.id === 'info' ? 'Info' : s.label, title: s.label,
+  })));
   const statusSelect = el('select', {},
     FINDING_STATUSES.map((s) => el('option', { value: s.id, selected: values.status === s.id || null }, s.label)));
   const bountyInput = numberInput({
@@ -268,7 +356,7 @@ function renderEditor(finding, ctx) {
       notes: notesInput,
       ...(isNew ? { discoveryDate: discoveryDateInput } : {}),
     },
-    onRestore: typePicks.sync,
+    onRestore: () => { typeBoard.sync(); severityPicker.sync(); },
   });
   draft.restore().then((restored) => {
     if (restored) toast('Restored your unsaved draft');
@@ -304,6 +392,9 @@ function renderEditor(finding, ctx) {
         toast(`Finding #${created.ref} created`);
         ui.creating = false;
         ui.editingId = created.id;
+        // Open the calendar where the new finding landed.
+        Object.assign(ui, { year: new Date(created.createdAt).getFullYear(), scope: monthKey(created.createdAt) });
+        ui.quarter = `${ui.year}-Q${Math.ceil((new Date(created.createdAt).getMonth() + 1) / 3)}`;
       } else {
         await repo.updateFinding(finding.id, patch);
         toast('Finding updated');
@@ -352,21 +443,21 @@ function renderEditor(finding, ctx) {
       }, `→ ${s.label}`)))
     : null;
 
-  const form = el('div', { class: 'editor-form' },
-    field('Title', titleInput),
-    field('Vulnerability type', el('div', {}, typeCombo.wrap, typePicks.wrap)),
-    el('div', { class: 'field-row' },
+  const form = el('div', { class: 'editor-form finding-form' },
+    el('div', { class: 'form-main' },
+      field('Title', titleInput),
+      field('Bug type', el('div', {}, typeCombo.wrap, typeBoard.wrap)),
+      field('Notes', notesInput),
+      // The form no longer asks for a URL. One saved earlier is still shown.
+      values.url ? el('div', { class: 'dim hint truncate' }, 'Saved link: ', savedLink(values.url)) : null),
+    el('div', { class: 'form-side' },
       field('Program', programSelect),
-      isNew ? field('Discovery date', discoveryDateInput) : null),
-    el('div', { class: 'field-row' },
-      field('Severity', severitySelect),
-      field('Status', statusSelect)),
-    el('div', { class: 'field-row' },
-      field('Bounty', bountyInput),
-      field('Currency', currencySelect)),
-    field('Notes', notesInput),
-    // The form no longer asks for a URL. One saved earlier is still shown.
-    values.url ? el('div', { class: 'dim hint truncate' }, 'Saved link: ', savedLink(values.url)) : null);
+      isNew ? field('Discovery date', discoveryDateInput) : null,
+      field('Severity', severityPicker.wrap),
+      field('Status', statusSelect),
+      el('div', { class: 'field-row bounty-row' },
+        field('Bounty', bountyInput),
+        field('Currency', currencySelect))));
 
   const body = el('div', { class: 'editor-wrap' },
     quickStatus,
@@ -376,7 +467,7 @@ function renderEditor(finding, ctx) {
 
   return modal({
     title: isNew ? 'New finding' : `Finding #${finding.ref}`,
-    wide: Boolean(finding),
+    wide: true,
     body,
     onClose: close,
     actions: [
@@ -440,6 +531,21 @@ function renderTimings(finding) {
   return table(['Milestone', 'Date', { label: 'Elapsed', align: 'right' }], rows);
 }
 
+
+/** Every common type as a button, by family, with the user's own at the end. */
+function vulnTypeBoard(combo, settings, open) {
+  const builtIn = new Set(VULN_TYPES.map((t) => t.toLowerCase()));
+  const own = vulnTypeOptions(settings).filter((t) => !builtIn.has(t.toLowerCase()));
+  const groups = [...VULN_GROUPS, ...(own.length ? [{ label: 'Yours', types: own }] : [])]
+    .map((g) => ({ label: g.label, picks: quickPicks(combo, g.types) }));
+  return {
+    wrap: el('details', { class: 'type-board', open },
+      el('summary', { class: 'dim' }, 'Common types'),
+      groups.map((g) => el('div', { class: 'type-group' },
+        el('span', { class: 'type-group-name dim' }, g.label), g.picks.wrap))),
+    sync: () => groups.forEach((g) => g.picks.sync()),
+  };
+}
 
 /** Default types plus whatever the user has typed before, de-duplicated. */
 export function vulnTypeOptions(settings) {

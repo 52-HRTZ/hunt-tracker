@@ -452,6 +452,7 @@ await check('day totals equal the sum of that day\'s sessions', async () => {
 await check('a finding status change is persisted and recorded in history', async () => {
   await app.goto(appUrl(session.id, '#findings'));
   await app.waitForSelector('.finding-row');
+  await app.fill('.filter-search', '#'); // every finding has a number
   // Address the finding by title: row order depends on creation time.
   await app.click('.finding-title:text("Broken Access Control in Nutrition Hub")');
   await app.waitForSelector('.editor-wrap');
@@ -490,6 +491,7 @@ await check('the dashboard picks up the new bounty', async () => {
 await check('finding filters narrow the list', async () => {
   await app.goto(appUrl(session.id, '#findings'));
   await app.waitForSelector('.finding-row');
+  await app.fill('.filter-search', '#');
   const before = await app.$$eval('.finding-row', (ns) => ns.length);
   await app.selectOption('.filter-select >> nth=0', 'paid');
   await app.waitForTimeout(150);

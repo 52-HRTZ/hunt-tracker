@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {
   convertFindings, unconvertedTotals, summarize, longestStreak, byTopic, knownTopics,
   studySessions, goalProgress, daysInMonth, monthRange, yearReview, studyReview,
-  byProgram, monthlySeries, groupByPeriod, quickTypes,
+  byProgram, monthlySeries, findingsCalendar, quickTypes,
 } from '../src/lib/analytics.js';
 import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
-import { makeSession, makeGoal, makeFinding } from '../src/lib/models.js';
+import { makeSession, makeGoal, makeFinding, VULN_GROUPS, VULN_TYPES } from '../src/lib/models.js';
 
 const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const session = (start, minutes, extra = {}) => makeSession({
@@ -123,13 +123,26 @@ test('the study review covers study sessions of that year only', () => {
   assert.equal(studyReview(2025, []).bestDay, null);
 });
 
-test('findings group by month or quarter in the order given', () => {
-  const list = [[2027, 4, 1], [2027, 3, 31], [2027, 1, 1], [2026, 12, 31]]
-    .map(([y, m, d]) => makeFinding({ createdAt: at(y, m, d) }));
-  assert.deepEqual(groupByPeriod(list).map((g) => g.label),
-    ['April 2027', 'March 2027', 'January 2027', 'December 2026']);
-  assert.deepEqual(groupByPeriod(list, 'quarter').map((g) => [g.label, g.findings.length]),
-    [['Q2 2027', 1], ['Q1 2027', 2], ['Q4 2026', 1]]);
+test('a year of findings splits into quarters, months, weeks and days', () => {
+  const list = [[2027, 1, 1], [2027, 3, 31], [2027, 4, 1], [2027, 4, 1], [2026, 12, 31]]
+    .map(([y, m, d], i) => makeFinding({ ref: i + 1, createdAt: at(y, m, d) }));
+  const [q1, q2, q3, q4] = findingsCalendar(list, 2027, 1);
+  assert.deepEqual([q1, q2, q3, q4].map((q) => q.findings.map((f) => f.ref)), [[2, 1], [4, 3], [], []]);
+  assert.equal(q1.label, 'Q1 2027');
+
+  const april = q2.months[0];
+  assert.equal(april.label, 'April 2027');
+  assert.equal(april.weeks.flatMap((w) => w.days).length, 30, 'every day once');
+  // April 1st 2027 is a Thursday, so a Monday week is cut to four days.
+  assert.deepEqual([april.weeks[0].label, april.weeks[0].days.length, april.weeks[0].findings.length], ['Apr 1 – 4', 4, 2]);
+  assert.equal(april.weeks[0].days[0].findings.length, 2);
+  // Starting on Sunday moves the boundary, not the findings.
+  assert.equal(findingsCalendar(list, 2027, 0)[1].months[0].weeks[0].days.length, 3);
+});
+
+test('every bug type on the form is also suggested when typing', () => {
+  for (const type of VULN_GROUPS.flatMap((g) => g.types)) assert.ok(VULN_TYPES.includes(type), type);
+  assert.equal(new Set(VULN_TYPES).size, VULN_TYPES.length);
 });
 
 test('quick bug types lead with the ones used most and fill up with common ones', () => {
