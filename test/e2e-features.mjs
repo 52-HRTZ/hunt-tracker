@@ -366,6 +366,17 @@ await check('a brand-new custom type is accepted and remembered', async () => {
 
 /* ============================================================ STATUSES === */
 
+/** Pick a day, or a month, the way a person does: step back until it is on show. */
+const pickIn = async (sel, key) => {
+  await page.click(`${sel} .pick-field`);
+  for (let i = 0; i < 14 && !(await page.isVisible(`.pick-cell[data-key="${key}"]:not(.is-other)`)); i++) {
+    await page.click('.pick-step >> nth=0');
+  }
+  await page.click(`.pick-cell[data-key="${key}"]:not(.is-other)`);
+};
+const pickMonth = (month) => pickIn('.month-picker', month);
+const pickDay = (day) => pickIn('.modal', day);
+
 const setStatus = (title, status) => page.evaluate(async ([t, st]) => {
   const repo = await import('./../lib/repo.js');
   const f = (await repo.listFindings()).find((x) => x.title === t);
@@ -377,7 +388,7 @@ await check('a new finding starts as Reported and takes any status in one click'
   await page.click('button:text("+ New finding")');
   await page.waitForSelector('.finding-form');
   const labels = await page.$$eval('.form-side .segments-wrap .segment', (ns) => ns.map((n) => n.textContent));
-  assert(labels.join() === 'Reported,Triaged,Duplicate,Informative,Needs more info,N/A,Spam,Paid', labels.join());
+  assert(labels.join() === 'Reported,Triaged,Pending Program,Duplicate,Informative,Needs more info,N/A,Spam,Paid', labels.join());
   assert(await page.textContent('.form-side .segments-wrap .is-on') === 'Reported', 'Reported must be the default');
   await page.fill('.form-main input >> nth=0', 'Closed as N/A');
   await page.click('.form-side .segment:text-is("N/A")');
@@ -392,26 +403,39 @@ await check('a new finding starts as Reported and takes any status in one click'
 });
 
 await check('a finding with an old status keeps it, and can be filtered, until changed', async () => {
-  await setStatus('Newest find', 'pending');
+  await setStatus('Newest find', 'confirmed');
   await page.goto(appUrl('#findings'));
   await page.reload();
   await showAllFindings();
-  await page.selectOption('.filter-select >> nth=0', 'pending');
+  await page.selectOption('.filter-select >> nth=0', 'confirmed');
   await page.waitForTimeout(200);
   assert(await page.$$eval('.finding-row', (ns) => ns.length) === 1, 'filter by the old status failed');
   await page.click('.finding-title:text("Newest find")');
-  await page.waitForSelector('.status-row .segment.is-on:text-is("Pending Program")');
+  await page.waitForSelector('.status-row .segment.is-on:text-is("Confirmed")');
   await page.click('button:text("Save changes")');
   await page.waitForTimeout(500);
-  assert(await page.$('.status-row .is-on:text-is("Pending Program")'), 'saving changed the status');
+  assert(await page.$('.status-row .is-on:text-is("Confirmed")'), 'saving changed the status');
   await page.click('.status-row .segment:text-is("Triaged")');
   await page.waitForSelector('.status-row .is-on:text-is("Triaged")');
   // The button lights up at once; the old one goes when the save has redrawn the form.
-  await page.waitForSelector('.status-row .segment:text-is("Pending Program")', { state: 'detached', timeout: 5000 });
+  await page.waitForSelector('.status-row .segment:text-is("Confirmed")', { state: 'detached', timeout: 5000 });
   await page.keyboard.press('Escape');
   await page.waitForSelector('.modal', { state: 'detached' });
   const options = await page.$$eval('.filter-select >> nth=0', (ns) => [...ns[0].options].map((o) => o.value));
-  assert(!options.includes('pending'), 'an unused old status must leave the filter');
+  assert(!options.includes('confirmed'), 'an unused old status must leave the filter');
+});
+
+await check('Pending Program can be picked like any other status', async () => {
+  await page.click('.finding-title:text("Newest find")');
+  await page.click('.status-row .segment:text-is("Pending Program")');
+  await page.waitForTimeout(400);
+  assert(await page.$('.status-row .is-on:text-is("Pending Program")'), 'the status was not saved');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.modal', { state: 'detached' });
+  await page.selectOption('.filter-select >> nth=0', 'pending');
+  await page.waitForTimeout(200);
+  assert(await page.$$eval('.finding-row', (ns) => ns.length) === 1, 'filter by Pending Program failed');
+  await page.selectOption('.filter-select >> nth=0', 'all');
 });
 
 /* =============================================================== GOALS === */
@@ -419,7 +443,7 @@ await check('a finding with an old status keeps it, and can be filtered, until c
 await check('goals view opens on the current month and starts empty', async () => {
   await page.goto(appUrl('#goals'));
   await page.waitForSelector('.view-head');
-  const monthValue = await page.inputValue('.month-picker');
+  const monthValue = await page.inputValue('.month-picker input');
   const expect = new Date().toISOString().slice(0, 7);
   assert(monthValue === expect, `month should default to now (${expect}), got ${monthValue}`);
   assert(/No goals for/.test(await page.textContent('.empty')), 'expected empty state');
@@ -460,7 +484,7 @@ await check('goals are per month: another month shows none', async () => {
     const d = new Date(); d.setMonth(d.getMonth() - 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
-  await page.fill('.month-picker', prev);
+  await pickMonth(prev);
   await page.waitForTimeout(600);
   assert(/No goals for/.test(await page.textContent('.empty')), 'previous month should be empty');
   await page.click('button:text("This month")');
@@ -820,7 +844,7 @@ await check('the goal deadline is days, with no date picker', async () => {
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
 
-  const dates = await page.$$eval('.editor-form input[type=date]', (ns) => ns.length);
+  const dates = await page.$$eval('.editor-form .pick', (ns) => ns.length);
   assert(dates === 0, `the date picker should be gone, found ${dates}`);
   const labels = await page.$$eval('.editor-form label', (ns) => ns.map((n) => n.textContent));
   assert(labels.some((l) => /days/i.test(l)), `expected a days field: ${labels.join(' | ')}`);
@@ -1098,7 +1122,7 @@ await check('the goals empty state is small', async () => {
   await page.goto(appUrl('#goals'));
   await page.reload();
   await page.waitForSelector('.month-picker');
-  await page.fill('.month-picker', prev);
+  await pickMonth(prev);
   await page.waitForTimeout(500);
   const box = await page.locator('.empty-compact').first().boundingBox();
   assert(box.height < 80, `empty state is ${box.height}px tall — should be compact`);
@@ -1376,9 +1400,9 @@ await check('a session can be added by hand, edited, and moves with its date', a
     const d = new Date(Date.now() - 3 * 86400000);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
-  await page.fill('.modal input[type=date]', day);
-  await page.fill('.modal input[type=time] >> nth=0', '23:30');
-  await page.fill('.modal input[type=time] >> nth=1', '00:45');
+  await pickDay(day);
+  await page.fill('.modal .pick-time >> nth=0', '23:30');
+  await page.fill('.modal .pick-time >> nth=1', '00:45');
   await page.click('.modal-foot button:text("Add session")');
   await page.waitForSelector('.modal', { state: 'detached' });
   await page.goto(appUrl(`#day/${day}`));
@@ -1387,7 +1411,7 @@ await check('a session can be added by hand, edited, and moves with its date', a
   assert(/1h 15m/.test(await row.textContent()), 'a session past midnight should be 1h 15m');
 
   await row.click();
-  await page.fill('.modal input[type=time] >> nth=1', '23:50');
+  await page.fill('.modal .pick-time >> nth=1', '23:50');
   await page.click('button:text("Save session")');
   await page.waitForSelector('.modal', { state: 'detached' });
   assert(/20m/.test(await page.locator('.session-card', { hasText: '23:30 → 23:50' }).textContent()), 'edit not applied');
@@ -1908,6 +1932,117 @@ await check('theme: a mix is saved under a name, travels in a backup and can be 
   await page.waitForSelector('.theme-own', { state: 'detached' });
   await page.click('[data-k="reset"]');
   await page.waitForTimeout(150);
+});
+
+/* ---------------------------------------------- date, month, time fields -- */
+
+await check('the calendar works from the keyboard, and Escape closes only the calendar', async () => {
+  await page.goto(appUrl('#dashboard'));
+  await page.reload();
+  await page.click('button:text("+ Add session")');
+  const value = () => page.inputValue('.modal input[type=hidden]');
+  const focused = () => page.evaluate(() => document.activeElement.dataset.key);
+  await page.evaluate(() => {
+    const n = document.querySelector('.modal input[type=hidden]');
+    n.value = '2026-03-31';
+  });
+  assert(/March 31, 2026/.test(await page.textContent('.modal .pick-field')), 'a value set from code is not shown');
+  await page.click('.modal .pick-field');
+  assert(await focused() === '2026-03-31', `opened on ${await focused()}`);
+  await page.keyboard.press('PageUp');
+  assert(await focused() === '2026-02-28', `a month before 31 March is ${await focused()}`);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  assert(await focused() === '2026-03-08', `arrows went to ${await focused()}`);
+  await page.keyboard.press('Escape');
+  assert(await page.isHidden('.modal .pick-panel'), 'Escape left the calendar open');
+  assert(await page.isVisible('.modal'), 'Escape closed the dialog too');
+  assert(await value() === '2026-03-31', 'Escape changed the date');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
+  assert(await value() === '2026-03-30', `Enter picked ${await value()}`);
+  assert(await page.isHidden('.modal .pick-panel'), 'picking left the calendar open');
+});
+
+await check('no day after today can be picked, and a click elsewhere closes the calendar', async () => {
+  await page.click('.modal .pick-field');
+  await page.click('.pick-foot button:text("Today")');
+  await page.click('.modal .pick-field');
+  const today = await page.inputValue('.modal input[type=hidden]');
+  assert(await page.isDisabled('.pick-step[title="Next month"]'), 'next month is open');
+  await page.keyboard.press('ArrowRight');
+  assert(await page.evaluate(() => document.activeElement.dataset.key) === today, 'the arrows went past today');
+  const open = await page.$$eval('.pick-days .pick-cell:not(:disabled)', (ns) => ns.map((n) => n.dataset.key));
+  assert(open.at(-1) === today, `the last open day is ${open.at(-1)}`);
+  await page.click('.modal-head h3');
+  assert(await page.isHidden('.modal .pick-panel'), 'the calendar stayed open');
+});
+
+await check('the week in the calendar starts as Settings says', async () => {
+  const start = () => page.$eval('.pick-week span', (n) => n.textContent);
+  const setStart = (day) => page.evaluate(async (d) => {
+    const db = await import('./../lib/db.js');
+    await db.saveSettings({ weekStartsOn: d });
+  }, day);
+  for (const [day, name] of [[0, 'Su'], [1, 'Mo']]) {
+    await setStart(day);
+    await page.goto(appUrl('#dashboard'));
+    await page.reload();
+    await page.click('.day-picker .pick-field');
+    assert(await start() === name, `the week starts on ${await start()}, not ${name}`);
+  }
+  await page.keyboard.press('Escape');
+});
+
+await check('a time can be typed loosely, clicked, or stepped', async () => {
+  await page.click('button:text("+ Add session")');
+  const start = page.locator('.modal .pick-time').first();
+  await start.fill('9:30 pm');
+  await start.press('Tab');
+  assert(await start.inputValue() === '21:30', `read as ${await start.inputValue()}`);
+  await start.click();
+  await page.click('.pick-cell[data-hour="08"]');
+  await page.click('.pick-cell[data-minute="45"]');
+  assert(await start.inputValue() === '08:45', `clicked ${await start.inputValue()}`);
+  await start.press('ArrowUp');
+  await start.press('PageDown');
+  assert(await start.inputValue() === '07:50', `stepped to ${await start.inputValue()}`);
+  await start.fill('99:99');
+  await page.click('.modal-foot button:text("Add session")');
+  assert(await page.isVisible('.modal'), 'an impossible time was saved');
+  page.once('dialog', (d) => d.accept());
+  await page.click('button:text("Discard draft")');
+  await page.waitForSelector('.modal', { state: 'detached' });
+});
+
+await check('the popup saves the picked discovery date, fits the calendar, and can clear it', async () => {
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup');
+  await pop.setViewportSize({ width: 340, height: 560 });
+  await pop.goto(popupUrl());
+  await pop.click('#add-finding');
+  await pop.fill('#fs-title', 'Dated find');
+  if (await pop.isHidden('#fs-extra')) await pop.click('#fs-more');
+  await pop.click('#fs-date-button');
+  await pop.click('.pick-foot button:text("Yesterday")');
+  await pop.click('#fs-date-button');
+  const box = await pop.locator('.pick-panel').boundingBox();
+  assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= 340 && box.y + box.height <= 560, `outside the popup: ${JSON.stringify(box)}`);
+  await pop.click('.pick-foot button:text("Clear")');
+  assert(await pop.inputValue('#fs-date') === '', 'Clear left a date');
+  await pop.click('#fs-date-button');
+  await pop.click('.pick-foot button:text("Yesterday")');
+  const picked = await pop.inputValue('#fs-date');
+  await pop.click('#finding-form button[type=submit]');
+  await pop.waitForSelector('#finding-sheet', { state: 'hidden' });
+  const saved = await pop.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const time = await import('./../lib/time.js');
+    return time.dateKey((await repo.listFindings()).find((f) => f.title === 'Dated find').createdAt);
+  });
+  assert(saved === picked, `saved on ${saved}, picked ${picked}`);
+  await pop.close();
 });
 
 /* ------------------------------------------------------------ integrity -- */

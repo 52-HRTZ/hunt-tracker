@@ -11,6 +11,7 @@ import {
   coverPrivate, el, svgEl, money, num, toast, reportError, MASK, modal,
   numberInput, programLabel, currencyNote, sectionCard, segmented, hides, durationText
 } from '../ui.js';
+import { monthPicker } from '../picker.js';
 import { GOAL_TYPES, GOAL_TYPE_BY_ID, monthKeyOf } from '../../lib/models.js';
 import { formatMonthLong, formatDayShort, dateKey } from '../../lib/time.js';
 import { daysInMonth, monthRange, goalDeadlineEnd } from '../../lib/analytics.js';
@@ -182,12 +183,7 @@ export function renderGoals(root, ctx) {
 
   const monthNav = el('div', { class: 'day-nav' },
     el('button', { class: 'btn-sm', title: 'Previous month', onClick: () => setMonth(shiftPeriod(month, -1)) }, '←'),
-    el('input', {
-      type: 'month',
-      class: 'month-picker',
-      value: month,
-      onChange: (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value); },
-    }),
+    monthPicker({ value: month, className: 'month-picker', onChange: setMonth }).wrap,
     el('button', { class: 'btn-sm', title: 'Next month', onClick: () => setMonth(shiftPeriod(month, 1)) }, '→'),
     isCurrent ? null : el('button', { class: 'btn-sm', onClick: () => setMonth(thisMonth) }, 'This month'));
 

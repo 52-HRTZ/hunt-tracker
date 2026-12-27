@@ -254,7 +254,7 @@ test('missing or malformed custom types degrade to the defaults', () => {
 
 test('findings can be reported, triaged, closed the ways HackerOne does, or paid', () => {
   assert.deepEqual(models.FINDING_STATUSES.map((s) => s.label),
-    ['Reported', 'Triaged', 'Duplicate', 'Informative', 'Needs more info', 'N/A', 'Spam', 'Paid']);
+    ['Reported', 'Triaged', 'Pending Program', 'Duplicate', 'Informative', 'Needs more info', 'N/A', 'Spam', 'Paid']);
   const colors = models.FINDING_STATUSES.map((x) => x.color.toLowerCase());
   assert.equal(new Set(colors).size, colors.length, 'every status colour is distinct');
   assert.equal(models.makeFinding({ title: 'x' }).status, 'reported');

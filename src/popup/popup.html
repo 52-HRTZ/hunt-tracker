@@ -151,8 +151,9 @@
         <textarea id="fs-notes" rows="2" placeholder="Endpoint, repro steps, anything you'd forget by tomorrow"></textarea>
       </div>
       <div class="field">
-        <label for="fs-date">Discovery date (optional)</label>
-        <input id="fs-date" type="date" autocomplete="off">
+        <label for="fs-date-button">Discovery date (optional)</label>
+        <!-- Filled by popup.js with the same calendar the dashboard uses. -->
+        <div id="fs-date-host"></div>
       </div>
       </div>
       <p class="sheet-hint dim">Saved as <strong>Reported</strong> with no bounty. Change it later in Findings.</p>

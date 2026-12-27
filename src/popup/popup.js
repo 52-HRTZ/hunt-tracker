@@ -12,6 +12,7 @@ import { bindDraftForm } from '../lib/drafts.js';
 import {
   el as node, combobox, quickPicks, segmented, MASK, setProgramAliases, programLabel, privacyControl, hides, durationText, clockText,
 } from '../app/ui.js';
+import { datePicker } from '../app/picker.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
 import { applyTheme } from '../lib/theme.js';
@@ -583,6 +584,14 @@ async function boot() {
     showView('idle');
   }
 }
+
+$('fs-date-host').replaceWith(datePicker({
+  id: 'fs-date',
+  label: 'Discovery date',
+  placeholder: 'Today',
+  clearable: true,
+  weekStartsOn: () => state.settings?.weekStartsOn ?? 1,
+}).wrap);
 
 $('start').addEventListener('click', onStart);
 $('stop').addEventListener('click', onStop);

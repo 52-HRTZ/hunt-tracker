@@ -12,6 +12,7 @@ import {
   combobox, modal, programLabel, numberInput, findingTitle, coverPrivate, MASK, quickPicks, segmented,
   currencyNote, maskDetail, hides
 } from '../ui.js';
+import { datePicker } from '../picker.js';
 import {
   FINDING_STATUSES, OLD_STATUSES, SEVERITIES, VULN_TYPES, VULN_GROUPS, STATUS_BY_ID, SEVERITY_BY_ID, CURRENCIES,
 } from '../../lib/models.js';
@@ -362,10 +363,8 @@ function renderEditor(finding, ctx) {
   const currencySelect = el('select', {},
     CURRENCIES.map((c) => el('option', { value: c, selected: values.currency === c || null }, c)));
   const notesInput = el('textarea', { rows: '4', placeholder: 'Endpoint, repro steps, triage notes…' }, values.notes ?? '');
-  const discoveryDateInput = el('input', {
-    type: 'date',
-    value: tsToDateValue(values.createdAt),
-    max: dateKey(),
+  const discoveryDate = datePicker({
+    value: tsToDateValue(values.createdAt), label: 'Discovery date', weekStartsOn: settings.weekStartsOn,
   });
 
   const close = () => { ui.shownId = null; ui.editingId = null; ui.creating = false; ctx.rerender(); };
@@ -383,7 +382,7 @@ function renderEditor(finding, ctx) {
       currency: currencySelect,
       notes: notesInput,
       // A saved finding's status is stored the moment it is picked, never drafted.
-      ...(isNew ? { status: statusSelect, discoveryDate: discoveryDateInput } : {}),
+      ...(isNew ? { status: statusSelect, discoveryDate: discoveryDate.input } : {}),
     },
     onRestore: () => {
       if (!statusSelect.value) statusSelect.value = values.status; // a draft from before 2027
@@ -426,7 +425,7 @@ function renderEditor(finding, ctx) {
     };
     if (isNew) {
       patch.status = statusSelect.value;
-      const picked = parseDateInput(discoveryDateInput.value);
+      const picked = parseDateInput(discoveryDate.input.value);
       if (picked) patch.createdAt = picked;
     }
     try {
@@ -489,7 +488,7 @@ function renderEditor(finding, ctx) {
       values.url ? el('div', { class: 'dim hint truncate' }, 'Saved link: ', savedLink(values.url)) : null),
     el('div', { class: 'form-side' },
       field('Program', programSelect),
-      isNew ? field('Discovery date', discoveryDateInput) : null,
+      isNew ? field('Discovery date', discoveryDate.wrap) : null,
       field('Severity', severityPicker.wrap),
       isNew ? field('Status', statusPicker.wrap) : null,
       el('div', { class: 'field-row bounty-row' },

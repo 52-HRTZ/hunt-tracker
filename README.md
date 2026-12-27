@@ -75,9 +75,9 @@ code change, not a migration.
 single denormalised field is what makes time-to-report, time-to-triage,
 time-to-payment and program response time computable without replaying history.
 
-A finding is `reported`, `triaged`, `duplicate`, `informative`, `needs-info`,
-`na`, `spam` or `paid`. Statuses from before 2027 (`new`, `testing`,
-`confirmed`, `pending`, `rejected`, `closed`) can no longer be picked, but a
+A finding is `reported`, `triaged`, `pending`, `duplicate`, `informative`,
+`needs-info`, `na`, `spam` or `paid`. Statuses from before 2027 (`new`,
+`testing`, `confirmed`, `rejected`, `closed`) can no longer be picked, but a
 finding that has one keeps it until another is chosen.
 
 ### Rules the data model enforces
@@ -168,6 +168,7 @@ src/background/service-worker.js   badge only; not the timekeeper
 src/popup/                    the START/STOP hot path
 src/styles/                   shared look of the popup and the pages, and the 52_hz sky
 src/app/                      dashboard, study, findings, programs, goals, year, analytics, theme, settings
+src/app/picker.js             the date, month and time fields
 ```
 
 ## Limitations
