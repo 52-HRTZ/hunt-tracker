@@ -22,8 +22,6 @@ const DEFAULT_PREFS = {
   hideBounties: false,
   // How the program cards are ordered: 'recent', 'bounty' or 'perHour'.
   programsSort: 'recent',
-  // The month the Goals view is looking at. null = the current month.
-  goalsMonth: null,
 };
 
 function area() {

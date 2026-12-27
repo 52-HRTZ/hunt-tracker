@@ -418,19 +418,6 @@ test('month helpers handle month length and leap years', () => {
   assert.equal(new Date(r.to - 1).getDate(), 31);
 });
 
-test('the chart joins hours against each target\'s time goal', () => {
-  const rows = analytics.monthTimeByProgram('2026-10', goalSessions,
-    [{ id: 'pA', name: 'Acme' }, { id: 'pB', name: 'Globex' }],
-    [goal({ type: 'time', target: 60, programId: 'pA' }),
-      goal({ type: 'money', target: 999, programId: 'pB' })]);
-  const acme = rows.find((r) => r.label === 'Acme');
-  const globex = rows.find((r) => r.label === 'Globex');
-  assert.equal(acme.hours, 15);
-  assert.equal(acme.goal, 60);
-  assert.equal(globex.hours, 2);
-  assert.equal(globex.goal, 0, 'a money goal is not a time goal');
-});
-
 /* ============================================================ PRIVACY === */
 
 test('privacy mode masks money and restores it', () => {
@@ -605,50 +592,6 @@ test('the deadline-to-days migration maps a date onto its day of month', () => {
   const converted = models.makeGoal({ month: '2026-10', type: 'time', target: 100, days: 15 });
   const p = analytics.goalProgress(converted, [], [], at(2026, 10, 10, 12));
   assert.equal(p.daysLeft, 6, 'Oct 10..15, exactly as the old 2026-10-15 deadline gave');
-});
-
-/* =========================================================== TWO CHARTS === */
-
-test('the bounty series is separate from the time series', () => {
-  const programs = [{ id: 'pA', name: 'Acme' }, { id: 'pB', name: 'Globex' }];
-  const sessions = [
-    models.makeSession({ programId: 'pA', startTime: at(2026, 10, 1), endTime: at(2026, 10, 1) + 5 * 3600000 }),
-  ];
-  const findings = [
-    models.makeFinding({ programId: 'pA', bounty: 900, status: 'reported', createdAt: at(2026, 10, 2) }),
-    models.makeFinding({ programId: 'pB', bounty: 300, status: 'paid', createdAt: at(2026, 10, 3), paidAt: at(2026, 10, 3) }),
-  ];
-  const goals = [
-    models.makeGoal({ month: '2026-10', type: 'time', target: 20, programId: 'pA' }),
-    models.makeGoal({ month: '2026-10', type: 'money', target: 1000, programId: 'pA' }),
-  ];
-
-  const timeRows = analytics.monthTimeByProgram('2026-10', sessions, programs, goals);
-  const acmeTime = timeRows.find((r) => r.label === 'Acme');
-  assert.equal(acmeTime.hours, 5);
-  assert.equal(acmeTime.goal, 20, 'the time chart sees only the time goal');
-
-  const bountyRows = analytics.monthBountyByProgram('2026-10', findings, programs, goals);
-  const acmeBounty = bountyRows.find((r) => r.label === 'Acme');
-  assert.equal(acmeBounty.amount, 900);
-  assert.equal(acmeBounty.goal, 1000, 'the bounty chart sees only the bounty goal');
-
-  // Neither series carries the other's numbers.
-  assert.ok(!('amount' in acmeTime), 'the time row must not carry an amount');
-  assert.ok(!('hours' in acmeBounty), 'the bounty row must not carry hours');
-});
-
-test('an unscoped bounty goal gets an "All hunting" row', () => {
-  const findings = [
-    models.makeFinding({ programId: 'pA', bounty: 400, status: 'new', createdAt: at(2026, 10, 2) }),
-    models.makeFinding({ programId: 'pB', bounty: 600, status: 'new', createdAt: at(2026, 10, 4) }),
-  ];
-  const rows = analytics.monthBountyByProgram('2026-10', findings, [],
-    [models.makeGoal({ month: '2026-10', type: 'money', target: 2000 })]);
-  const all = rows.find((r) => r.id === '__all__');
-  assert.ok(all, 'an overall row must exist');
-  assert.equal(all.amount, 1000, 'it totals every program');
-  assert.equal(all.goal, 2000);
 });
 
 /* ============================================== PRIVACY: PROGRAM NAMES === */

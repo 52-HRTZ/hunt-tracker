@@ -6,6 +6,9 @@ import {
   studySessions, goalProgress, daysInMonth, monthRange, yearReview, studyReview,
   byProgram, monthlySeries, findingsCalendar, quickTypes, programOverview, sortPrograms,
 } from '../src/lib/analytics.js';
+import {
+  shiftPeriod, goalStatus, todayShare, rollGoals, suggestTarget, goalHistory,
+} from '../src/lib/goals.js';
 import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
 import { makeSession, makeGoal, makeFinding, makeProgram, VULN_GROUPS, VULN_TYPES } from '../src/lib/models.js';
 
@@ -182,4 +185,95 @@ test('program signals point at the best payer, dry spells and neglected targets'
   assert.deepEqual(order('bounty').slice(0, 2), ['good', 'idle']);
   assert.deepEqual(order('perHour').slice(0, 2), ['idle', 'good']);
   assert.equal(order('recent').at(-1), 'off');
+});
+
+test('periods step across years, and a quarter spans its three months', () => {
+  assert.deepEqual(['2027-01', '2027-Q1', '2027'].map((k) => shiftPeriod(k, -1)), ['2026-12', '2026-Q4', '2026']);
+  assert.deepEqual(['2026-12', '2026-Q4', '2026'].map((k) => shiftPeriod(k, 1)), ['2027-01', '2027-Q1', '2027']);
+  assert.deepEqual(monthRange('2027-Q2'), { from: at(2027, 4, 1), to: at(2027, 7, 1) });
+  assert.equal(daysInMonth('2027-Q2'), 91);
+  assert.equal(formatMonthLong('2027-Q2'), 'Q2 2027');
+});
+
+test('hunting goals leave study time out, and counts measure what they name', () => {
+  const sessions = [
+    session(at(2027, 6, 1, 9), 60, { programId: 'a' }), session(at(2027, 6, 1, 15), 60),
+    session(at(2027, 6, 2, 9), 600, { activity: 'study' }),
+  ];
+  const findings = [
+    makeFinding({ programId: 'a', createdAt: at(2027, 6, 3), status: 'reported', statusTimestamps: { reported: at(2027, 6, 4) } }),
+    makeFinding({ createdAt: at(2027, 6, 3), status: 'new' }),
+  ];
+  const done = (type, extra) => goalProgress(makeGoal({ type, month: '2027-06', target: 10, ...extra }), sessions, findings, at(2027, 6, 10)).done;
+  assert.equal(done('time'), 2);
+  assert.equal(done('study'), 10);
+  assert.equal(done('days'), 1);
+  assert.equal(done('findings'), 2);
+  assert.equal(done('findings', { programId: 'a' }), 1);
+  assert.equal(done('reports'), 1);
+});
+
+test('a goal knows whether it is ahead, on track or behind', () => {
+  const goal = makeGoal({ type: 'time', month: '2027-06', target: 60 }); // 2h a day
+  const now = at(2027, 6, 11, 12); // ten full days gone: 20h due, 22h by tonight
+  const after = (hours) => goalStatus(goal, [session(at(2027, 6, 2), hours * 60)], [], now);
+  assert.equal(after(20).state, 'on');
+  assert.deepEqual([after(12).state, after(12).delta], ['behind', -8]);
+  assert.deepEqual([after(30).state, after(30).delta], ['ahead', 8]);
+  assert.equal(Math.round(after(21).projected), 60, '21h in 10.5 days ends at 60h');
+  assert.equal(after(60).state, 'reached');
+  assert.equal(goalStatus(goal, [], [], at(2027, 7, 2)).state, 'missed');
+  assert.equal(goalStatus(goal, [], [], at(2027, 5, 2)).state, 'upcoming');
+  // With whole things, part of one is not worth an alarm.
+  const reports = makeGoal({ type: 'reports', month: '2027-06', target: 2 });
+  assert.equal(goalStatus(reports, [], [], now).state, 'on');
+});
+
+test('today\'s share does not add up goals that the same hour serves', () => {
+  const now = at(2027, 6, 21, 18); // ten days left, today included
+  const goals = [
+    makeGoal({ type: 'time', month: '2027-06', target: 20 }),
+    makeGoal({ type: 'time', month: '2027-06', target: 10, programId: 'a' }),
+    makeGoal({ type: 'time', month: '2027-06', target: 500, programId: 'b' }),
+    makeGoal({ type: 'study', month: '2027-06', target: 5 }),
+    makeGoal({ type: 'time', month: '2027-05', target: 90 }),
+  ];
+  const share = todayShare(goals, [session(at(2027, 6, 21, 9), 30, { programId: 'a' })], now);
+  assert.deepEqual(share.time, { need: 2, done: 0.5, left: 1.5 });
+  assert.deepEqual(share.study, { need: 0.5, done: 0, left: 0.5 });
+  assert.equal(share.unrealistic, 1, '50h a day is not a plan');
+});
+
+test('a repeating goal is carried forward once, and deleting it ends the chain', () => {
+  const source = makeGoal({ id: 'g1', type: 'time', month: '2027-01', target: 40, repeat: true });
+  const now = at(2027, 3, 5);
+  const store = new Map([[source.id, source]]);
+  const roll = () => { const out = rollGoals([...store.values()], now); out.forEach((g) => store.set(g.id, g)); return out.length; };
+  assert.equal(roll(), 3);
+  assert.deepEqual([...store.values()].map((g) => [g.id, g.month, g.repeat]),
+    [['g1', '2027-01', false], ['g1@2027-02', '2027-02', false], ['g1@2027-03', '2027-03', true]]);
+  assert.equal(roll(), 0, 'nothing left to do');
+  store.delete('g1@2027-03');
+  assert.equal(roll(), 0, 'a deleted goal must not come back');
+
+  // A goal already set by hand is kept and continues the chain.
+  const own = makeGoal({ id: 'own', type: 'time', month: '2027-02', target: 99 });
+  const rolled = rollGoals([source, own], at(2027, 2, 5));
+  assert.deepEqual(rolled.map((g) => [g.id, g.target, g.repeat]), [['g1', 40, false], ['own', 99, true]]);
+});
+
+test('a target is suggested from what was done before', () => {
+  const sessions = [session(at(2027, 4, 1), 40 * 60), session(at(2027, 5, 1), 50 * 60)];
+  const ask = (extra) => suggestTarget({ type: 'time', month: '2027-06', ...extra }, sessions, [], at(2027, 6, 2));
+  assert.deepEqual(ask().past.map((p) => p.done), [50, 40]);
+  assert.equal(ask().suggestion, 50, '45h on average, plus a tenth');
+  assert.equal(ask({ type: 'money' }).suggestion, null);
+});
+
+test('goal history has a row per measure and counts only finished months', () => {
+  const goals = ['2027-04', '2027-05', '2027-06'].map((month) => makeGoal({ type: 'time', month, target: 10 }));
+  const { months, rows } = goalHistory(goals, [session(at(2027, 4, 2), 600)], [], '2027-06', at(2027, 6, 5));
+  assert.deepEqual([months[0], months[11], rows.length], ['2026-07', '2027-06', 1]);
+  assert.deepEqual(rows[0].cells.slice(9).map((c) => c.state), ['reached', 'missed', 'behind']);
+  assert.deepEqual([rows[0].reached, rows[0].closed], [1, 2]);
 });

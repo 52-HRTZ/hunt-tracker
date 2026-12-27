@@ -67,7 +67,7 @@ export function renderDashboard(root, ctx) {
     )),
     monthGoals.length
       ? sectionCard(`Goals · ${formatMonthLong(month)}`,
-        el('div', { class: 'goal-list goal-columns' }, monthGoals.map((g) => goalCard(g, ctx))))
+        el('div', { class: 'goal-list' }, monthGoals.map((g) => goalCard(g, ctx))))
       : null,
     dayPanels(ctx),
   ].filter(Boolean));

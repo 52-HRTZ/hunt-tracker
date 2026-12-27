@@ -636,20 +636,20 @@ export const HOUR_MS = MS.HOUR;
 
 /* --------------------------------------------------------------- goals -- */
 
-/** First and last ms of a 'YYYY-MM' month or a whole 'YYYY' year. `to` is exclusive. */
-export function monthRange(monthKeyStr) {
-  const [y, m] = String(monthKeyStr).split('-').map(Number);
-  if (y && m === undefined) return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() };
-  if (!y || !m) return { from: 0, to: 0 };
-  return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() };
+/** First and last ms of a 'YYYY-MM' month, 'YYYY-Q4' quarter or 'YYYY' year. `to` is exclusive. */
+export function monthRange(key) {
+  const [, year, quarter, month] = /^(\d{4})(?:-(?:Q([1-4])|(\d{2})))?$/.exec(String(key)) ?? [];
+  if (!year) return { from: 0, to: 0 };
+  const y = Number(year);
+  const first = quarter ? (quarter - 1) * 3 : (month ? month - 1 : 0);
+  const length = quarter ? 3 : (month ? 1 : 12);
+  return { from: new Date(y, first, 1).getTime(), to: new Date(y, first + length, 1).getTime() };
 }
 
-/** Number of days in a 'YYYY-MM' month or a 'YYYY' year. */
-export function daysInMonth(monthKeyStr) {
-  const [y, m] = String(monthKeyStr).split('-').map(Number);
-  if (y && m === undefined) return new Date(y, 1, 29).getMonth() === 1 ? 366 : 365;
-  if (!y || !m) return 0;
-  return new Date(y, m, 0).getDate();
+/** Number of days in a month, quarter or year. */
+export function daysInMonth(key) {
+  const { from, to } = monthRange(key);
+  return Math.round((to - from) / MS.DAY); // rounded: clocks change inside a period
 }
 
 /**
@@ -697,33 +697,38 @@ export function daysLeftFor(goal, now = Date.now()) {
 }
 
 /**
- * Progress for one monthly or yearly goal. PURE — arrays in, numbers out.
+ * Progress for one goal. PURE — arrays in, numbers out.
  *
- * Time goals measure logged session hours, study goals only Study sessions; financial goals measure bounty that
- * was actually PAID inside the month. A goal scoped to a program only counts
- * that program's data.
+ * Time goals measure hunting hours and study goals Study hours, never each
+ * other's. Bounty goals measure every bounty recorded; the rest count bugs
+ * found, reports sent and days with hunting time. A goal scoped to a program
+ * only counts that program's data.
  *
  * Returns: done, target, remaining, ratio, pct, complete, daysLeft,
  *          pace (per-day needed to finish), from/to window.
  */
 export function goalProgress(goal, sessions = [], findings = [], now = Date.now()) {
   const { from, to } = monthRange(goal.month);
-  const scoped = goal.programId ?? null;
+  const inScope = (row) => !goal.programId || row.programId === goal.programId;
+  const isStudy = goal.type === 'study';
+  const worked = () => sessions.filter((s) => inScope(s)
+    && (s.activity === STUDY_ACTIVITY) === isStudy && inRange(s.startTime, from, to));
 
   let done = 0;
   if (goal.type === 'money') {
     // Whatever bounty is recorded on the finding counts, whether or not the
     // status has been moved to "paid" yet — the number the user typed is the
     // number the goal tracks.
-    const earned = findings.filter((f) => (Number(f.bounty) || 0) > 0
-      && (!scoped || f.programId === scoped)
-      && inRange(bountyDateOf(f), from, to));
-    done = sumMoney(earned.map((f) => f.bounty));
+    done = sumMoney(findings.filter((f) => (Number(f.bounty) || 0) > 0
+      && inScope(f) && inRange(bountyDateOf(f), from, to)).map((f) => f.bounty));
+  } else if (goal.type === 'findings') {
+    done = findings.filter((f) => inScope(f) && inRange(f.createdAt, from, to)).length;
+  } else if (goal.type === 'reports') {
+    done = findings.filter((f) => inScope(f) && inRange(reportedAt(f), from, to)).length;
+  } else if (goal.type === 'days') {
+    done = new Set(worked().map((s) => s.date)).size;
   } else {
-    const ms = (goal.type === 'study' ? studySessions(sessions) : sessions)
-      .filter((s) => (!scoped || s.programId === scoped) && inRange(s.startTime, from, to))
-      .reduce((acc, s) => acc + (s.durationMs || 0), 0);
-    done = hoursOf(ms);
+    done = hoursOf(worked().reduce((acc, s) => acc + (s.durationMs || 0), 0));
   }
 
   const target = Number(goal.target) || 0;
@@ -745,87 +750,4 @@ export function goalProgress(goal, sessions = [], findings = [], now = Date.now(
     from,
     to,
   };
-}
-
-/**
- * Bounty recorded per program inside a month, joined with that program's
- * bounty goal. Drives the "bounty vs goal" chart. An unscoped goal appears as
- * a single "All hunting" row so the overall target is visible too.
- */
-export function monthBountyByProgram(monthKeyStr, findings = [], programs = [], goals = []) {
-  const { from, to } = monthRange(monthKeyStr);
-  const names = new Map(programs.map((p) => [p.id, p.name]));
-  const rows = new Map();
-
-  const row = (id) => {
-    if (!rows.has(id)) {
-      rows.set(id, {
-        id,
-        label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
-        amount: 0,
-        goal: 0,
-      });
-    }
-    return rows.get(id);
-  };
-
-  const monthFindings = findings.filter((f) => (Number(f.bounty) || 0) > 0
-    && inRange(bountyDateOf(f), from, to));
-
-  for (const f of monthFindings) {
-    const r = row(f.programId ?? null);
-    r.amount = sumMoney([r.amount, f.bounty]);
-  }
-
-  let overall = null;
-  for (const g of goals) {
-    if (g.month !== monthKeyStr || g.type !== 'money') continue;
-    if (g.programId) {
-      row(g.programId).goal = sumMoney([row(g.programId).goal, g.target]);
-    } else {
-      overall = overall ?? { id: '__all__', label: 'All hunting', amount: 0, goal: 0 };
-      overall.goal = sumMoney([overall.goal, g.target]);
-    }
-  }
-
-  const out = [...rows.values()].sort((a, b) => (b.goal || b.amount) - (a.goal || a.amount));
-  if (overall) {
-    overall.amount = sumMoney(monthFindings.map((f) => f.bounty));
-    out.unshift(overall);
-  }
-  return out;
-}
-
-/**
- * Hours logged per program inside a month, joined with that program's time
- * goal when one exists. Drives the "time vs goal" chart.
- */
-export function monthTimeByProgram(monthKeyStr, sessions = [], programs = [], goals = []) {
-  const { from, to } = monthRange(monthKeyStr);
-  const names = new Map(programs.map((p) => [p.id, p.name]));
-  const rows = new Map();
-
-  const row = (id) => {
-    if (!rows.has(id)) {
-      rows.set(id, {
-        id,
-        label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
-        hours: 0,
-        goal: 0,
-      });
-    }
-    return rows.get(id);
-  };
-
-  for (const s of sessions) {
-    if (!inRange(s.startTime, from, to)) continue;
-    row(s.programId ?? null).hours += hoursOf(s.durationMs || 0);
-  }
-
-  for (const g of goals) {
-    if (g.month !== monthKeyStr || g.type !== 'time' || !g.programId) continue;
-    row(g.programId).goal += Number(g.target) || 0;
-  }
-
-  return [...rows.values()].sort((a, b) => (b.goal || b.hours) - (a.goal || a.hours));
 }

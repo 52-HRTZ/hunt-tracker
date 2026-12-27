@@ -32,7 +32,8 @@ There is no build step. The source is plain ES modules; what you load is what ru
 | Start / stop a session | Popup (`Space` also toggles it), or the Dashboard |
 | Fix or add a session by hand | Dashboard → Sessions → click a session, or + Add session |
 | Track study time by topic | Study |
-| Yearly goals and the year in review | Year |
+| Set and follow monthly, quarterly and yearly goals | Goals |
+| The year in review | Year |
 | Add a program | Popup `+` next to the program picker, or Programs page |
 | Log a finding | Popup **+ Finding** — title only is enough |
 | See findings by quarter, month, week or day | Dashboard → Findings → pick a quarter, then a month, **W1–W6** or a day |

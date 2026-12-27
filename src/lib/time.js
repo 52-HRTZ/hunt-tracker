@@ -191,8 +191,9 @@ export function formatDayShort(key) {
   return `${MONTHS[m - 1].slice(0, 3)} ${d}`;
 }
 
-/** '2026-09' -> 'September 2026'; a bare year stays a year. */
+/** '2026-09' -> 'September 2026', '2026-Q3' -> 'Q3 2026'; a bare year stays a year. */
 export function formatMonthLong(key) {
+  if (key.includes('Q')) return key.split('-').reverse().join(' ');
   const [y, m] = key.split('-').map(Number);
   return m ? `${MONTHS[m - 1]} ${y}` : String(y);
 }

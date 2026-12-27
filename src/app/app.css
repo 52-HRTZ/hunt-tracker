@@ -422,42 +422,49 @@
 .goal-head-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .month-picker { width: auto; min-width: 150px; }
 
-/* Two panes on a wide screen, stacked on a narrow one. */
-.goals-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
-@media (max-width: 1100px) {
-  .goals-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
-}
+.goals-pane { display: flex; flex-direction: column; gap: 14px; }
+.goals-pane > * { flex: 0 0 auto; }
 
-.goal-list { display: flex; flex-direction: column; }
-
+.goal-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px; }
 .goal-row {
-  padding: 9px 0 10px;
-  border-bottom: 1px solid var(--line-soft);
+  display: flex; align-items: center; gap: 16px; min-width: 0; padding: 13px 14px;
+  background: var(--bg-input); border: 1px solid var(--line-soft); border-radius: var(--radius);
 }
-.goal-row:first-child { padding-top: 2px; }
-.goal-row:last-child { border-bottom: none; padding-bottom: 2px; }
-
+.goal-ring { flex: 0 0 82px; width: 82px; height: 82px; }
+.goal-percent { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.goal-info { flex: 1; min-width: 0; }
 .goal-row-head { display: flex; align-items: center; gap: 8px; }
-.goal-title { font-size: 12.5px; font-weight: 650; white-space: nowrap; }
-.goal-scope { font-size: 11.5px; flex: 1; min-width: 0; }
-.goal-done { color: var(--go-hi); font-size: 12px; font-weight: 700; }
-.goal-act { flex: 0 0 auto; padding: 2px 6px; font-size: 11px; }
+.goal-title { flex: 1; font-size: 14px; font-weight: 650; }
+.goal-chip { flex: 0 0 auto; padding: 1px 9px; font-size: 11.5px; font-weight: 650; line-height: 19px; border-radius: 999px;
+  color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+.goal-scope { font-size: 12px; margin-top: 1px; }
+.goal-line { margin-top: 7px; font-size: 12.5px; }
+.goal-line strong { font-size: 14.5px; }
+.goal-foot { display: flex; align-items: center; gap: 2px; margin-top: 2px; }
+.goal-outlook { flex: 1; font-size: 12px; }
+.goal-act { flex: 0 0 auto; padding: 2px 6px; font-size: 11.5px; }
+.goal-suggestion { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 7px; font-size: 12px; }
+.goal-suggestion:empty { display: none; }
 
-.goal-bar { margin: 6px 0 5px; height: 6px; }
+.today-panel { display: flex; align-items: center; gap: 14px 32px; flex-wrap: wrap; }
+.today-title { font-size: 12px; }
+.today-title strong { font-size: 14px; }
+.today-item { flex: 1; min-width: 220px; }
+.today-item .bar-track { margin: 5px 0 4px; }
+.today-left { font-size: 19px; }
+.today-detail { font-size: 12px; }
 
-.goal-line {
-  font-size: 11.5px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.goal-line .mono { font-size: 11.5px; color: var(--text); }
-.goal-pace { font-style: normal; }
+.history-scroll { overflow-x: auto; }
+.history-grid { display: grid; grid-template-columns: minmax(170px, 2fr) repeat(12, minmax(30px, 1fr)) 64px;
+  gap: 5px; align-items: center; min-width: 660px; font-size: 12.5px; }
+.history-month { text-align: center; font-size: 11px; }
+.history-total { text-align: right; font-size: 12px; }
+.history-cell { height: 26px; padding: 0; border: none; border-radius: 5px; background: var(--bg-input); font-weight: 700; }
+.history-cell.is-reached, .history-cell.is-reached:hover:not(:disabled) { color: var(--go-hi); background: rgba(34, 197, 94, 0.2); }
+.history-cell.is-missed, .history-cell.is-missed:hover:not(:disabled) { color: #f87171; background: rgba(248, 113, 113, 0.13); }
+.history-cell.is-running, .history-cell.is-running:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
 
 .empty-compact { padding: 14px 10px; font-size: 12px; }
-
-.hbar-svg { width: 100%; height: auto; display: block; }
 
 /* ---------------------------------------------------------------- modal -- */
 
@@ -553,11 +560,6 @@
 .day-total { color: var(--text); font-weight: 600; }
 .day-finding { font-size: 12.5px; margin-top: 6px; }
 .day-findings { margin-top: 14px; }
-
-@media (min-width: 981px) {
-  .goal-columns { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
-  .goal-columns .goal-row { padding: 6px 0; border-bottom: none; }
-}
 
 /* ----------------------------------------------------------------- year -- */
 

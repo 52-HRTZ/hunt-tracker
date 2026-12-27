@@ -13,6 +13,7 @@ import {
 } from '../../lib/time.js';
 import { STUDY_ACTIVITY, monthKeyOf } from '../../lib/models.js';
 import { timerBar, sessionCards, addSessionButton, renderSessionDialog } from './sessions.js';
+import { periodsOf } from '../../lib/goals.js';
 import { goalCard, openNewGoal, renderGoalDialog } from './goals.js';
 import {
   activityMap, factGrid, lastYearRange, yearButtons, yearCaption, WEEKDAYS,
@@ -44,7 +45,7 @@ export function renderStudy(root, ctx) {
 
   const month = monthKeyOf();
   const studyGoals = goals.filter((g) => g.type === 'study'
-    && (g.month === String(year) || (isCurrent && g.month === month)));
+    && (g.month === String(year) || (isCurrent && [month, periodsOf(month).quarter].includes(g.month))));
   const goalButton = (label, key) => el('button', {
     class: 'btn-sm', onClick: () => openNewGoal(ctx, { type: 'study', month: key }),
   }, label);
@@ -84,7 +85,7 @@ export function renderStudy(root, ctx) {
       isCurrent ? periodTile('This Month', 'month') : null,
       isCurrent ? periodTile('This Week', 'week') : null),
     sectionCard('Study Goals', studyGoals.length
-      ? el('div', { class: 'goal-list goal-columns' }, studyGoals.map((g) => goalCard(g, ctx)))
+      ? el('div', { class: 'goal-list' }, studyGoals.map((g) => goalCard(g, ctx)))
       : el('div', { class: 'empty empty-compact' }, 'No study goals yet'),
     [
       isCurrent ? goalButton('+ Monthly goal', month) : null,

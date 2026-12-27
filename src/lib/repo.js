@@ -5,6 +5,7 @@
  */
 
 import * as db from './db.js';
+import { rollGoals, sortGoals } from './goals.js';
 import * as store from './store.js';
 import {
   makeProgram, makeSession, makeFinding, makeGoal, newId, VULN_TYPES,
@@ -293,6 +294,15 @@ export async function listGoals({ month = null } = {}) {
   return rows.sort((a, b) => a.createdAt - b.createdAt);
 }
 
+/** Every goal, after carrying repeating ones into the periods that have started. */
+async function currentGoals() {
+  const goals = await listGoals();
+  const rolled = rollGoals(goals);
+  if (!rolled.length) return sortGoals(goals);
+  await db.putMany(db.STORE.GOALS, rolled);
+  return sortGoals(await listGoals());
+}
+
 export async function getGoal(id) {
   return (await db.get(db.STORE.GOALS, id)) ?? null;
 }
@@ -300,7 +310,7 @@ export async function getGoal(id) {
 export async function saveGoal(input) {
   const target = Number(input.target);
   if (!target || target <= 0) throw new Error('Target must be a positive number');
-  if (!input.month || !/^\d{4}(-\d{2})?$/.test(input.month)) throw new Error('A month or year is required');
+  if (!input.month || !/^\d{4}(-(\d{2}|Q[1-4]))?$/.test(input.month)) throw new Error('A month, quarter or year is required');
   if (!GOAL_TYPE_BY_ID[input.type]) throw new Error('Pick a goal type');
 
   const existing = input.id ? await getGoal(input.id) : null;
@@ -363,7 +373,7 @@ export async function loadAll() {
     listSessions(),
     listFindings(),
     allHistory(),
-    listGoals(),
+    currentGoals(),
     db.getSettings(),
     store.getPrefs(),
     store.getActiveSession(),

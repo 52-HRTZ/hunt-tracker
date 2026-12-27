@@ -413,9 +413,9 @@ await check('goals view opens on the current month and starts empty', async () =
 await check('a time goal scoped to one target measures only that target', async () => {
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  await page.selectOption('.editor-form select >> nth=0', 'time');
+  await page.click('.segment:has-text("Time")');
   await page.fill('.editor-form .num-input >> nth=0', '60');
-  await page.selectOption('.editor-form select >> nth=1', { label: 'Acme Corp' });
+  await page.selectOption('.editor-form select:visible', { label: 'Acme Corp' });
   await page.click('button:text("Create goal")');
   await page.waitForSelector('.goal-row');
   const card = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
@@ -429,7 +429,7 @@ await check('a time goal scoped to one target measures only that target', async 
 await check('a financial goal measures bounties paid this month', async () => {
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  await page.selectOption('.editor-form select >> nth=0', 'money');
+  await page.click('.segment:has-text("Bounty")');
   await page.fill('.editor-form .num-input >> nth=0', '2000');
   await page.click('button:text("Create goal")');
   await page.waitForFunction(() => document.querySelectorAll('.goal-row').length === 2);
@@ -438,16 +438,6 @@ await check('a financial goal measures bounties paid this month', async () => {
   assert(moneyCard, `money goal card missing: ${cards.join(' || ')}`);
   assert(/\$1,700/.test(moneyCard), `done should be $1,700 (1200+500): ${moneyCard}`);
   assert(/All hunting/.test(moneyCard), `scope should be all hunting: ${moneyCard}`);
-});
-
-await check('the chart draws hours against each goal', async () => {
-  const bars = await page.$$eval('.hbar-svg rect', (ns) => ns.length);
-  const marker = await page.$$eval('.hbar-svg line', (ns) => ns.length);
-  assert(bars >= 4, `expected track+value bars, got ${bars}`);
-  assert(marker >= 1, 'expected a dashed goal marker');
-  const labels = await page.$$eval('.hbar-svg text', (ns) => ns.map((n) => n.textContent));
-  assert(labels.some((l) => /Acme/.test(l)), `chart missing target label: ${labels.join(',')}`);
-  assert(labels.some((l) => /15\.0 \/ 60h/.test(l)), `chart missing hours vs goal: ${labels.join(',')}`);
 });
 
 await check('goals are per month: another month shows none', async () => {
@@ -778,7 +768,7 @@ await check('a comma decimal is saved as a real number', async () => {
   await page.waitForSelector('.view-head');
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  await page.selectOption('.editor-form select >> nth=0', 'time');
+  await page.click('.segment:has-text("Time")');
   await page.fill('.editor-form .num-input >> nth=0', '12,5');
   await page.click('button:text("Create goal")');
   await page.waitForTimeout(800);
@@ -839,59 +829,11 @@ await check('goal types read "Time" and "Bounty"', async () => {
   await page.waitForSelector('.view-head');
   await page.click('button:text("+ New Goal")');
   await page.waitForSelector('.editor-form');
-  const opts = await page.$$eval('.editor-form select >> nth=0',
-    (ns) => [...ns[0].options].map((o) => o.textContent));
+  const opts = await page.$$eval('.segment', (ns) => ns.map((o) => o.textContent));
   assert(opts.some((o) => /Bounty/.test(o)), `expected a Bounty option: ${opts.join(',')}`);
   assert(!opts.some((o) => /Financial/.test(o)), 'the old "Financial" label is still there');
   assert(opts.some((o) => /Time/.test(o)), 'the Time option is missing');
   await page.keyboard.press('Escape');
-});
-
-await check('time-only, bounty-only and mixed months show the right charts', async () => {
-  const titles = () => page.$$eval('.panel-head h3', (ns) => ns.map((n) => n.textContent));
-
-  // Start from a clean month with no goals at all.
-  await page.evaluate(async () => {
-    const repo = await import('./../lib/repo.js');
-    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
-  });
-  await page.goto(appUrl('#goals'));
-  await page.reload();
-  await page.waitForSelector('.view-head');
-  let seen = await titles();
-  assert(!seen.some((t) => /vs Goal/.test(t)), `no goals should mean no charts: ${seen.join(' | ')}`);
-
-  const addGoal = async (type, target) => {
-    await page.evaluate(async ([t, amount]) => {
-      const repo = await import('./../lib/repo.js');
-      const m = await import('./../lib/models.js');
-      const progs = await repo.listPrograms();
-      await repo.saveGoal({ month: m.monthKeyOf(), type: t, target: amount, programId: progs[0]?.id ?? null });
-    }, [type, target]);
-    await page.reload();
-    await page.waitForSelector('.goal-row');
-  };
-
-  await addGoal('time', 40);
-  seen = await titles();
-  assert(seen.includes('Time vs Goal by Target'), 'the time chart should appear');
-  assert(!seen.includes('Bounty vs Goal by Target'), 'no bounty goal means no bounty chart');
-
-  await addGoal('money', 3000);
-  seen = await titles();
-  assert(seen.includes('Time vs Goal by Target') && seen.includes('Bounty vs Goal by Target'),
-    `both charts expected: ${seen.join(' | ')}`);
-
-  // Bounty only.
-  await page.evaluate(async () => {
-    const repo = await import('./../lib/repo.js');
-    for (const g of await repo.listGoals()) if (g.type === 'time') await repo.deleteGoal(g.id);
-  });
-  await page.reload();
-  await page.waitForSelector('.goal-row');
-  seen = await titles();
-  assert(seen.includes('Bounty vs Goal by Target'), 'the bounty chart should remain');
-  assert(!seen.includes('Time vs Goal by Target'), 'the time chart should be gone');
 });
 
 await check('bounty goal progress follows the finding, and updates at once', async () => {
@@ -930,7 +872,7 @@ await check('bounty goal progress follows the finding, and updates at once', asy
   await page.reload();
   await page.waitForSelector('.goal-row');
   row = (await page.textContent('.goal-row')).replace(/\s+/g, ' ');
-  assert(/\$0 done/.test(row), `deleting it should remove the progress: ${row}`);
+  assert(/\$0 of \$1,000/.test(row), `deleting it should remove the progress: ${row}`);
 });
 
 /* ================================================ PRIVACY: NAMES ======== */
@@ -1062,7 +1004,7 @@ await check('the page never scrolls — only the inner pane does', async () => {
     for (let g = 0; g < 12; g++) {
       await repo.saveGoal({ month: mk, type: g % 2 ? 'money' : 'time', target: 10 * (g + 1) });
     }
-    // One of each kind scoped to a program, so both charts have rows.
+    // One of each kind scoped to a program.
     const progs = await repo.listPrograms();
     if (progs[0]) {
       await repo.saveGoal({ month: mk, type: 'time', target: 40, programId: progs[0].id });
@@ -1120,45 +1062,17 @@ await check('the findings list scrolls inside its own pane, header stays put', a
     `the filters must stay put (${headBefore.y} -> ${headAfter.y})`);
 });
 
-await check('goals fit one screen: list and chart side by side', async () => {
+await check('goals keep their scroll position when one is edited', async () => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(appUrl('#goals'));
   await page.reload();
   await page.waitForSelector('.goal-row');
-  const r = await page.evaluate(() => {
-    const panels = [...document.querySelectorAll('.goals-body > .panel, .goals-body > .chart-stack')];
-    const [a, b] = panels.map((n) => n.getBoundingClientRect());
-    const svg = document.querySelector('.hbar-svg');
-    const rows = document.querySelectorAll('.goal-row').length;
-    return {
-      panels: panels.length,
-      sideBySide: Boolean(a && b) && Math.abs(a.top - b.top) < 4 && b.left > a.right - 4,
-      bottomWithin: Math.max(...panels.map((n) => n.getBoundingClientRect().bottom)) <= window.innerHeight + 1,
-      barHeight: svg ? Number(svg.querySelector('rect')?.getAttribute('height')) : null,
-      rows,
-      pageScrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
-    };
-  });
-  assert(r.panels === 2, `expected list + chart, got ${r.panels}`);
-  assert(r.sideBySide, 'the two panes should sit side by side at 1366px');
-  assert(r.bottomWithin, 'both panes must fit the viewport');
-  assert(!r.pageScrolls, 'goals must not scroll the page');
-  assert(r.rows >= 12, `expected the seeded goals, got ${r.rows}`);
-  assert(r.barHeight !== null && r.barHeight <= 10, `chart bars should be thin, got ${r.barHeight}`);
-});
-
-await check('goals stack on a narrow screen', async () => {
-  await page.setViewportSize({ width: 900, height: 768 });
-  await page.goto(appUrl('#goals'));
-  await page.reload();
-  await page.waitForSelector('.goal-row');
-  const stacked = await page.evaluate(() => {
-    const [a, b] = [...document.querySelectorAll('.goals-body > .panel, .goals-body > .chart-stack')]
-      .map((n) => n.getBoundingClientRect());
-    return b.top >= a.bottom - 4;
-  });
-  assert(stacked, 'the panes should stack below 1100px');
-  await page.setViewportSize({ width: 1366, height: 768 });
+  assert(await page.$$eval('.goals-pane > .panel .goal-row', (ns) => ns.length) >= 12, 'the seeded goals are missing');
+  await page.$eval('.goals-pane', (n) => { n.scrollTop = 200; });
+  await page.waitForTimeout(100);
+  await page.click('.goal-row button:text("Edit") >> nth=4');
+  assert(await page.$eval('.goals-pane', (n) => n.scrollTop) > 0, 'the list jumped to the top');
+  await page.keyboard.press('Escape');
 });
 
 await check('the goals empty state is small', async () => {
@@ -1466,6 +1380,55 @@ await check('the popup asks for a topic only for Study', async () => {
   assert(await pop.isVisible('#topic'), 'topic missing for Study');
   await pop.selectOption('#activity', 'hunt');
   await pop.close();
+});
+
+await check('quarterly goals, new measures and a suggested target', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const db = await import('./../lib/db.js');
+    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); d.setHours(9, 0, 0, 0);
+    const { makeSession } = await import('./../lib/models.js');
+    await db.put('sessions', makeSession({ id: 's_last_month', activity: 'hunt', startTime: d.getTime(), endTime: d.getTime() + 20 * 3600000 }));
+  });
+  await page.goto(appUrl('#goals'));
+  await page.reload();
+  await page.click('button:text("+ New Goal")');
+  await page.click('.goal-suggestion button');
+  const suggested = await page.inputValue('.editor-form .num-input >> nth=0');
+  assert(Number(suggested) >= 20, `expected a target above last month's 20h, got ${suggested}`);
+  await page.click('.segment:has-text("Every time")');
+  await page.click('button:text("Create goal")');
+  await page.waitForSelector('.goal-row:has-text("repeats")');
+
+  await page.click('button:text("+ Quarterly goal")');
+  await page.click('.segment:has-text("Reports")');
+  await page.fill('.editor-form .num-input >> nth=0', '2.5');
+  await page.click('button:text("Create goal")');
+  assert(await page.$('.modal'), 'half a report must be refused');
+  await page.fill('.editor-form .num-input >> nth=0', '500');
+  await page.click('button:text("Create goal")');
+  const card = '.panel:has(h3:text("Quarterly")) .goal-row';
+  await page.waitForSelector(card);
+  assert(/of 500 reports/.test(await page.textContent(card)), await page.textContent(card));
+});
+
+await check('a repeating goal turns up in the new month, with its history', async () => {
+  await page.evaluate(async () => {
+    const repo = await import('./../lib/repo.js');
+    const { shiftPeriod } = await import('./../lib/goals.js');
+    const { monthKeyOf } = await import('./../lib/models.js');
+    for (const g of await repo.listGoals()) await repo.deleteGoal(g.id);
+    await repo.saveGoal({ month: shiftPeriod(monthKeyOf(), -2), type: 'time', target: 5, repeat: true });
+  });
+  await page.reload();
+  await page.waitForSelector('.goal-row:has-text("of 5h 0m")');
+  assert(await page.$$eval('.history-cell[title]', (ns) => ns.length) === 3, 'expected three months of history');
+  await page.reload();
+  await page.waitForSelector('.goal-row');
+  assert(await page.evaluate(async () => (await (await import('./../lib/repo.js')).listGoals()).length) === 3, 'goals were added twice');
+  await page.click('.history-cell[title] >> nth=0');
+  await page.waitForSelector('button:text("This month")');
 });
 
 await check('a yearly goal can be set and shows progress', async () => {

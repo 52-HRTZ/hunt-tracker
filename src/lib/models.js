@@ -174,29 +174,34 @@ export function makeFinding(input = {}) {
 export const GOAL_TYPES = [
   // The id stays 'money' so stored goals need no rewriting; only the label
   // the user reads changed to "Bounty".
-  { id: 'time',  label: 'Time',   unit: 'hours', icon: '\u23F1' },
-  { id: 'money', label: 'Bounty', unit: 'money', icon: '\u{1F4B0}' },
-  { id: 'study', label: 'Study',  unit: 'hours', icon: '\u{1F4DA}' },
+  { id: 'time', label: 'Time', title: 'Hunting time', unit: 'hours', icon: '\u23F1' },
+  { id: 'study', label: 'Study', title: 'Study time', unit: 'hours', icon: '\u{1F4DA}' },
+  { id: 'money', label: 'Bounty', title: 'Bounty', unit: 'money', icon: '\u{1F4B0}' },
+  { id: 'reports', label: 'Reports', title: 'Reports sent', unit: 'count', noun: 'report', icon: '\u{1F4E8}' },
+  { id: 'findings', label: 'Bugs', title: 'Bugs found', unit: 'count', noun: 'bug', icon: '\u{1F41E}' },
+  { id: 'days', label: 'Days', title: 'Hunting days', unit: 'count', noun: 'day', icon: '\u{1F4C5}' },
 ];
 
 export const GOAL_TYPE_BY_ID = Object.fromEntries(GOAL_TYPES.map((t) => [t.id, t]));
 
 /**
- * A goal is anchored to one calendar month ('YYYY-MM') or one whole year
- * ('YYYY'), both held in `month`. Progress is never stored — it is recomputed from
+ * A goal is anchored to one calendar month ('YYYY-MM'), quarter ('YYYY-Q4') or
+ * year ('YYYY'), all held in `month`. Progress is never stored — it is recomputed from
  * sessions and findings, so a goal can never disagree with the dashboard.
  */
 export function makeGoal(input = {}) {
   const now = Date.now();
   return {
     id:        input.id    ?? newId('g_'),
-    month:     input.month ?? monthKeyOf(now),   // 'YYYY-MM', or 'YYYY' for a yearly goal
-    type:      input.type  ?? 'time',            // 'time' | 'money' | 'study'
-    target:    Number(input.target) || 0,        // hours, or currency units
+    month:     input.month ?? monthKeyOf(now),   // 'YYYY-MM', 'YYYY-Q4' or 'YYYY'
+    type:      input.type  ?? 'time',            // an id from GOAL_TYPES
+    target:    Number(input.target) || 0,        // hours, currency units or a count
     programId: input.programId ?? null,          // null = all hunting
     // "Finish within N days", counted from the first of the goal's month.
     // Replaces the old date picker; null means "the whole month".
     days:      input.days == null ? null : Math.max(1, Math.round(Number(input.days) || 0)) || null,
+    // Set again by itself when the next period starts. See rollGoals().
+    repeat:    input.repeat === true,
     createdAt: input.createdAt ?? now,
     updatedAt: now,
   };
