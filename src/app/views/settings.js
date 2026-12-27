@@ -20,7 +20,7 @@ import {
 import { CURRENCIES, monthKeyOf, newId } from '../../lib/models.js';
 import { validateNumber, formatNumberValue } from '../../lib/numbers.js';
 import { saveSettings, undoReplace, dropUndo } from '../../lib/db.js';
-import { setBackupState } from '../../lib/store.js';
+import { setBackupState, setPrefs, setHidden } from '../../lib/store.js';
 import { bindDraftForm, clearAllDrafts, listDrafts } from '../../lib/drafts.js';
 
 const TABS = [
@@ -154,12 +154,34 @@ function generalTab(ctx) {
         field('Week starts on', choice('Week starts on', 'weekStartsOn', [[1, 'Monday'], [0, 'Sunday']], Number)),
         field('Ignore sessions under', choice('Ignore sessions under', 'minSessionMs',
           [[0, 'Save everything'], [30000, '30 seconds'], [60000, '1 minute'], [300000, '5 minutes']], Number)))),
+    hidingBlock(ctx),
     rateFields.length
       ? block('Exchange rates',
         el('div', { class: 'field-row' }, rateFields),
         el('div', { class: 'dim hint' }, 'Used to add these bounties to your totals.'))
       : null,
     drafts);
+}
+
+/** What the eye button covers, and whether Chrome starts with it on. */
+function hidingBlock(ctx) {
+  const { prefs } = ctx;
+  const pick = (label, hint, value, options, onPick) => {
+    const select = el('select', {
+      onChange: (e) => act(ctx, () => onPick(e.target.value), 'Saved', 'saving settings'),
+    }, options.map(([id, text]) => el('option', { value: id, selected: id === value || null }, text)));
+    return el('div', { class: 'settings-line' },
+      el('div', {}, el('strong', {}, label), el('div', { class: 'dim hint' }, hint)),
+      segmented(select, options.map(([id, text]) => ({ id, label: text })), { wrap: true }).wrap);
+  };
+  return block('Hide button',
+    pick('What it hides', 'Names are programs, finding titles, notes and scope.', prefs.hideWhat,
+      [['both', 'Both'], ['amounts', 'Amounts'], ['names', 'Names']], (hideWhat) => setPrefs({ hideWhat })),
+    pick('Start hidden', 'Every time Chrome opens, until you press the eye.', prefs.startHidden ? 'on' : 'off',
+      [['on', 'On'], ['off', 'Off']], async (value) => {
+        await setHidden(prefs.hideBounties); // what is on screen now stays as it is
+        await setPrefs({ startHidden: value === 'on' });
+      }));
 }
 
 /* ------------------------------------------------------------ activities -- */

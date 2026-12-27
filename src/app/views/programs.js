@@ -8,7 +8,7 @@
  */
 
 import {
-  el, money, num, toast, reportError, modal, programLabel, maskDetail, isPrivate, segmented,
+  el, money, num, toast, reportError, modal, programLabel, maskDetail, hidesAmounts, hidesNames, coverPrivate, segmented,
   statTile, sectionCard, barList, currencyNote,
 } from '../ui.js';
 import { PLATFORMS } from '../../lib/models.js';
@@ -132,7 +132,7 @@ function programCard(ctx, row) {
 /** Short hints on where time is paying off, and where it is not. */
 function signals(row) {
   const s = row.signals;
-  const hidden = isPrivate(); // these two give away what was earned
+  const hidden = hidesAmounts(); // these two give away what was earned
   const items = [
     s.best && !hidden ? ['good', 'Best $ / hour'] : null,
     s.dryMs && !hidden ? ['warn', `${Math.floor(s.dryMs / 3600000)}h hunting ${row.paidFindings ? 'since last bounty' : 'without a bounty'}`] : null,
@@ -151,7 +151,7 @@ function lastWorked(row) {
 /** The program's own page, if a web address was saved. Hidden with the names. */
 function programLink(program) {
   const href = webAddress(program.url);
-  return href && !isPrivate()
+  return href && !hidesNames()
     ? el('a', { class: 'program-link', href, target: '_blank', rel: 'noopener noreferrer', title: href }, 'Open ↗')
     : null;
 }
@@ -260,8 +260,10 @@ function renderEditor(program, ctx) {
   const isNew = !program;
   const values = program ?? { name: '', url: '', platform: '', active: true, notes: '' };
 
-  const nameInput = el('input', { type: 'text', value: values.name, maxlength: '80', placeholder: 'Enter target name' });
-  const urlInput = el('input', { type: 'text', value: values.url, placeholder: 'https://hackerone.com/your-program' });
+  const hidden = isNew ? null : { private: 'name' };
+
+  const nameInput = el('input', { type: 'text', value: values.name, dataset: hidden, maxlength: '80', placeholder: 'Enter target name' });
+  const urlInput = el('input', { type: 'text', value: values.url, dataset: hidden, placeholder: 'https://hackerone.com/your-program' });
   const platformSelect = el('select', {},
     el('option', { value: '' }, '—'),
     PLATFORMS.map((p) => el('option', { value: p, selected: values.platform === p || null }, p)));
@@ -273,9 +275,9 @@ function renderEditor(program, ctx) {
     PLATFORMS.map((p) => ({ id: p, label: p, color: accent })), { clearable: true, wrap: true });
   const activePicker = segmented(activeSelect, [
     { id: 'true', label: 'Active', color: 'var(--go-hi)' }, { id: 'false', label: 'Inactive', color: 'var(--text-dim)' }]);
-  const payoutInput = el('input', { type: 'text', value: values.payout ?? '', maxlength: '80', placeholder: 'e.g. $100 – $5,000' });
-  const scopeInput = el('textarea', { rows: '4', placeholder: '*.example.com\napi.example.com\nOut of scope: blog.example.com' }, values.scope ?? '');
-  const notesInput = el('textarea', { rows: '3', placeholder: 'Response times, quirks, test accounts…' }, values.notes ?? '');
+  const payoutInput = el('input', { type: 'text', value: values.payout ?? '', dataset: hidden, maxlength: '80', placeholder: 'e.g. $100 – $5,000' });
+  const scopeInput = el('textarea', { rows: '4', dataset: hidden, placeholder: '*.example.com\napi.example.com\nOut of scope: blog.example.com' }, values.scope ?? '');
+  const notesInput = el('textarea', { rows: '3', dataset: hidden, placeholder: 'Response times, quirks, test accounts…' }, values.notes ?? '');
 
   const close = () => { ui.editingId = null; ui.creating = false; ctx.rerender(); };
 
@@ -321,7 +323,7 @@ function renderEditor(program, ctx) {
   }
 
   async function remove() {
-    if (!confirm(`Delete "${program.name}"?`)) return;
+    if (!confirm(`Delete "${programLabel(program.id, program.name)}"?`)) return;
     try {
       await repo.deleteProgram(program.id);
       await draft.clear();
@@ -354,7 +356,7 @@ function renderEditor(program, ctx) {
   return modal({
     title: isNew ? 'New program' : `Edit ${programLabel(program.id, program.name)}`,
     onClose: close,
-    body: el('div', { class: 'editor-form' },
+    body: coverPrivate(el('div', { class: 'editor-form' },
       field('Name', nameInput),
       field('Platform', platformPicker.wrap),
       field('Program page', urlInput),
@@ -362,7 +364,7 @@ function renderEditor(program, ctx) {
         field('Payout range', payoutInput),
         field('State', activePicker.wrap)),
       field('Scope', scopeInput),
-      field('Notes', notesInput)),
+      field('Notes', notesInput))),
     actions: [
       program ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
       el('span', { style: { flex: '1' } }),

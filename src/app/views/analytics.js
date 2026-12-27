@@ -5,7 +5,7 @@
 
 import {
   el, statTile, sectionCard, barList, columnChart, table,
-  money, num, pct, coarseDuration, isPrivate, programLabel, periodBar, currencyNote,
+  money, num, pct, coarseDuration, hidesAmounts, programLabel, periodBar, currencyNote,
 } from '../ui.js';
 import {
   summarize, timeByActivity, byProgram, byType, bySeverity, byStatus,
@@ -78,7 +78,7 @@ export function renderAnalytics(root, ctx) {
   const hidden = () => el('div', { class: 'empty' }, 'Hidden in privacy mode');
 
   const bountyChart = sectionCard('Bounty Over Time (paid)',
-    isPrivate()
+    hidesAmounts()
       ? hidden()
       : columnChart(
         daily.map((d) => ({ label: formatDayShort(d.key), value: d.bounty })),
@@ -112,7 +112,7 @@ export function renderAnalytics(root, ctx) {
     barList(typeRows.map((r) => ({
       ...r,
       color: 'var(--warn)',
-      note: r.bounty && !isPrivate() ? money(r.bounty, currency, { compact: true }) : null,
+      note: r.bounty && !hidesAmounts() ? money(r.bounty, currency, { compact: true }) : null,
     })), { format: (v) => num(v), emptyText: 'No findings in this period' }));
 
   const severityPanel = sectionCard('Findings by Severity',
@@ -126,7 +126,7 @@ export function renderAnalytics(root, ctx) {
     .filter((r) => r.bounty > 0)
     .map((r) => ({ ...r, value: r.bounty, color: 'var(--money)' }));
   const bountyProgramPanel = sectionCard('Bounty by Program',
-    isPrivate() ? hidden() : barList(bountyByProgram, {
+    hidesAmounts() ? hidden() : barList(bountyByProgram, {
       format: (v) => money(v, currency),
       emptyText: 'No paid bounties in this period',
     }));
@@ -135,7 +135,7 @@ export function renderAnalytics(root, ctx) {
     .filter((r) => r.bounty > 0)
     .map((r) => ({ ...r, value: r.bounty, color: 'var(--money)' }));
   const bountyTypePanel = sectionCard('Bounty by Type',
-    isPrivate() ? hidden() : barList(bountyByType, {
+    hidesAmounts() ? hidden() : barList(bountyByType, {
       format: (v) => money(v, currency),
       emptyText: 'No paid bounties in this period',
     }));

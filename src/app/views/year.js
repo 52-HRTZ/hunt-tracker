@@ -3,7 +3,7 @@
  */
 
 import {
-  el, statTile, sectionCard, table, money, num, isPrivate, programLabel, findingTitle,
+  el, statTile, sectionCard, table, money, num, hidesAmounts, programLabel, findingTitle,
   deltaBadge, currencyNote,
 } from '../ui.js';
 import { summarize, dailySeries, monthRange, yearReview } from '../../lib/analytics.js';
@@ -59,7 +59,7 @@ export function renderYear(root, ctx) {
   const now = summarize({ sessions, findings, ...range });
   const before = summarize({ sessions, findings, ...lastYearRange(year) });
   const compare = (key, format) => deltaBadge(now[key], before[key], { label: String(year - 1), format });
-  const compareMoney = (key) => (isPrivate() ? null : compare(key, (v) => money(v, currency)));
+  const compareMoney = (key) => (hidesAmounts() ? null : compare(key, (v) => money(v, currency)));
 
   const yearGoals = goals.filter((g) => g.month === String(year));
 

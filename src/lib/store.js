@@ -18,9 +18,13 @@ const DEFAULT_PREFS = {
   lastProgramId: null,
   lastActivity: 'hunt',
   dashboardPeriod: 'month',
-  // Privacy mode: mask every money amount. Time data stays visible, because
-  // the point is screenshotting your hours without showing your earnings.
+  // Privacy mode: mask amounts and names. Time data stays visible, because the
+  // point is screenshotting your hours without showing your earnings.
   hideBounties: false,
+  // What that hides: 'both', 'amounts' or 'names'.
+  hideWhat: 'both',
+  // Go back to hiding every time Chrome starts.
+  startHidden: true,
   // How the program cards are ordered: 'recent', 'bounty' or 'perHour'.
   programsSort: 'recent',
 };
@@ -58,8 +62,27 @@ export async function clearActiveSession() {
 
 /* ----------------------------------------------------------------- prefs -- */
 
+/**
+ * Whether the hide button was used since Chrome started. Session storage is
+ * emptied when Chrome closes, so a page is already hidden on its first paint
+ * instead of being hidden a moment later by something that runs at startup.
+ */
+const KEY_CHOSEN = 'privacyChosen';
+const session = () => (typeof chrome === 'undefined' ? null : chrome.storage?.session);
+
 export async function getPrefs() {
-  return { ...DEFAULT_PREFS, ...(await readKey(KEY_PREFS, {})) };
+  const prefs = { ...DEFAULT_PREFS, ...(await readKey(KEY_PREFS, {})) };
+  if (prefs.startHidden && session()) {
+    const chosen = await session().get(KEY_CHOSEN);
+    if (!chosen?.[KEY_CHOSEN]) prefs.hideBounties = true;
+  }
+  return prefs;
+}
+
+/** Hide or show, until it is changed again or Chrome is restarted. */
+export async function setHidden(hidden) {
+  await session()?.set({ [KEY_CHOSEN]: true });
+  return setPrefs({ hideBounties: hidden });
 }
 
 export async function setPrefs(patch) {

@@ -223,6 +223,7 @@ label { display: block; font-size: 11px; text-transform: uppercase; letter-spaci
 /* -------------------------------------------------------- privacy mode -- */
 
 .privacy-btn {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-mute);
@@ -232,4 +233,4 @@ label { display: block; font-size: 11px; text-transform: uppercase; letter-spaci
   border-radius: var(--radius-sm);
 }
 .privacy-btn:hover:not(:disabled) { background: var(--bg-raised); color: var(--text); }
-.privacy-btn.is-on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.privacy-btn.is-on { color: var(--accent); background: var(--accent-soft); border-color: transparent; font-size: 12px; font-weight: 600; }

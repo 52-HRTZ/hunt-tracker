@@ -565,6 +565,14 @@
 .modal-body .panel { padding: 12px 13px 13px; }
 .modal-body .editor-form .field:last-of-type { margin-bottom: 0; }
 
+/* A form's private fields while privacy mode is on. */
+.cover-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 14px; padding: 8px 8px 8px 13px; font-size: 12.5px;
+  color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm);
+}
+.covered { padding: 8px 11px; letter-spacing: 2px; border: 1px dashed var(--line); border-radius: var(--radius-sm); }
+
 /* Two charts stack in the right-hand column; each scrolls on its own. */
 .chart-stack { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .chart-stack > .panel { flex: 1; min-height: 0; }

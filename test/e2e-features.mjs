@@ -52,12 +52,14 @@ function dumpAndExit(code) {
 process.on('uncaughtException', (e) => { results.push(`  FATAL ${e.message}`); dumpAndExit(1); });
 process.on('unhandledRejection', (e) => { results.push(`  FATAL ${String(e?.message ?? e)}`); dumpAndExit(1); });
 
-async function launch() {
+async function launch({ asUser = false } = {}) {
   const ctx = await chromium.launchPersistentContext(PROFILE, {
     headless: true, channel: 'chromium',
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
   const sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker', { timeout: 20000 });
+  // The app starts hidden after every Chrome start; most checks read real values.
+  if (!asUser) await sw.evaluate(() => chrome.storage.session.set({ privacyChosen: true }));
   return { ctx, id: new URL(sw.url()).host };
 }
 const watch = (p, tag) => {
@@ -551,9 +553,11 @@ await check('privacy mode reaches the popup too', async () => {
   await pop.close();
 });
 
-await check('privacy survives a full browser restart and toggles back off', async () => {
+await check('Chrome starts hidden even after showing, and the button shows again', async () => {
+  await page.click('#privacy-toggle');
+  await page.waitForSelector('#privacy-toggle[aria-pressed="false"]');
   await session.ctx.close();
-  session = await launch();
+  session = await launch({ asUser: true });
   page = await session.ctx.newPage();
   watch(page, 'restart');
   await page.goto(appUrl('#dashboard'));
@@ -563,7 +567,7 @@ await check('privacy survives a full browser restart and toggles back off', asyn
   const masked = await page.$$eval('.stat-grid .stat', (ns) => ns
     .map((n) => [n.querySelector('.stat-label').textContent, n.querySelector('.stat-value').textContent])
     .find(([l]) => l === 'Paid Bounty')[1]);
-  assert(masked === '••••', `privacy not remembered: ${masked}`);
+  assert(masked === '••••', `did not start hidden: ${masked}`);
 
   await page.click('#privacy-toggle');
   await page.waitForTimeout(400);
@@ -1174,6 +1178,45 @@ await check('privacy mode hides finding titles', async () => {
   await page.click('#privacy-toggle');
 });
 
+await check('an opened finding stays covered until Show, and only that one', async () => {
+  await page.click('#privacy-toggle');
+  await showAllFindings();
+  const open = async (n) => { await page.click(`.finding-row >> nth=${n}`); await page.waitForSelector('.modal .status-row'); };
+  await open(0);
+  assert(await page.$$eval('.modal .covered', (ns) => ns.length) === 3, 'title, notes and bounty must be covered');
+  assert(!(await page.isVisible('.modal .form-main input >> nth=0')), 'the title is visible');
+  await page.click('.cover-bar button');
+  assert(await page.isVisible('.modal .form-main input >> nth=0'), 'Show did not show the title');
+  await page.click('.modal .status-row .segment:text-is("Triaged")');
+  await page.waitForTimeout(400);
+  assert(!(await page.$('.cover-bar')), 'changing the status covered it again');
+  await page.keyboard.press('Escape');
+  await open(1);
+  assert(await page.$('.cover-bar'), 'another finding must still be covered');
+  await page.keyboard.press('Escape');
+});
+
+await check('amounts and names can be hidden separately', async () => {
+  await page.goto(appUrl('#settings'));
+  await page.click('.segment:text-is("Names")');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
+  await showAllFindings();
+  let text = await page.textContent('.findings-pane');
+  assert(/Finding #\d/.test(text) && !/••••/.test(text), 'names only: amounts must show');
+  await page.goto(appUrl('#settings'));
+  await page.click('.segment:text-is("Amounts")');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
+  text = await page.textContent('.findings-pane');
+  assert(!/Finding #\d/.test(text) && !/\$\d/.test(text), 'amounts only: names must show and amounts must not');
+  await page.goto(appUrl('#settings'));
+  await page.click('.segment:text-is("Both")');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
+  await page.click('#privacy-toggle');
+});
+
 await check('findings open from quarter to month, week and day', async () => {
   await page.goto(appUrl('#findings'));
   await page.reload();
@@ -1555,11 +1598,14 @@ await check('the weekly backup saves a file once it is due', async () => {
   await page.evaluate(() => import('./../lib/store.js').then((s) => s.setBackupState({ auto: false, lastAt: 1, triedAt: null })));
   // Switching it on is what makes the worker look right away.
   await page.evaluate(() => import('./../lib/store.js').then((s) => s.setBackupState({ auto: true })));
-  const state = await page.waitForFunction(async () => {
-    const s = await (await import('./../lib/store.js')).getBackupState();
-    return s.lastKind === 'auto' || s.error ? s : null;
-  }, null, { timeout: 10000 }).then((h) => h.jsonValue());
-  assert(!state.error && state.lastAt > Date.now() - 20000, JSON.stringify(state));
+  // An async predicate counts as true at once in waitForFunction, so poll here.
+  let state;
+  for (let i = 0; i < 50; i += 1) {
+    state = await page.evaluate(async () => (await import('./../lib/store.js')).getBackupState());
+    if (state.lastKind === 'auto' || state.error) break;
+    await page.waitForTimeout(200);
+  }
+  assert(state.lastKind === 'auto' && !state.error && state.lastAt > Date.now() - 20000, JSON.stringify(state));
 });
 
 /* ------------------------------------------------------------ integrity -- */

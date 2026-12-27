@@ -65,10 +65,11 @@ export function $$(sel, root = document) {
 
 /* --------------------------------------------------------------- privacy -- */
 
-/** The mask shown in place of every amount while privacy mode is on. */
+/** The mask shown in place of everything privacy mode hides. */
 export const MASK = '\u2022\u2022\u2022\u2022';
 
-let privacyOn = false;
+// Two separate things can be hidden: what was earned, and whose bugs these are.
+const hiding = { amounts: false, names: false };
 
 /**
  * Stable aliases for program names, so a screenshot taken in privacy mode is
@@ -95,18 +96,18 @@ export function aliasFor(programId) {
  */
 export function programLabel(programId, fallbackName = null, { noneLabel = 'No program' } = {}) {
   if (!programId) return noneLabel;
-  if (privacyOn) return aliasFor(programId);
+  if (hiding.names) return aliasFor(programId);
   return fallbackName ?? 'Deleted program';
 }
 
 /** A finding's title names the bug, so privacy mode shows its number instead. */
 export function findingTitle(finding) {
-  return privacyOn ? `Finding #${finding.ref}` : finding.title;
+  return hiding.names ? `Finding #${finding.ref}` : finding.title;
 }
 
 /** Mask a URL, domain or scope string while privacy mode is on. */
 export function maskDetail(text) {
-  if (!privacyOn) return text;
+  if (!hiding.names) return text;
   return text ? MASK : text;
 }
 
@@ -116,17 +117,69 @@ export function maskDetail(text) {
  * readout cannot forget to respect it — and time formatting is untouched, so
  * hours stay screenshot-able.
  */
-export function setPrivacy(on) {
-  privacyOn = Boolean(on);
-  return privacyOn;
+export function setPrivacy(on, what = 'both') {
+  hiding.amounts = Boolean(on) && what !== 'names';
+  hiding.names = Boolean(on) && what !== 'amounts';
+  return isPrivate();
 }
 
+export const hidesAmounts = () => hiding.amounts;
+export const hidesNames = () => hiding.names;
+
 export function isPrivate() {
-  return privacyOn;
+  return hiding.amounts || hiding.names;
+}
+
+/** Draw the eye button: open while everything shows, struck through with a label while hiding. */
+export function syncPrivacyButton(btn) {
+  const on = isPrivate();
+  const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round' };
+  btn.replaceChildren(
+    svgEl('svg', { viewBox: '0 0 24 24', width: 17, height: 17, 'aria-hidden': 'true' },
+      svgEl('path', { d: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z', 'stroke-linejoin': 'round', ...line }),
+      svgEl('circle', { cx: 12, cy: 12, r: 2.8, ...line }),
+      on ? svgEl('path', { d: 'M4 20 20 4', ...line }) : null),
+    on ? 'Hidden' : '');
+  btn.classList.toggle('is-on', on);
+  btn.setAttribute('aria-pressed', String(on));
+  const what = [hiding.amounts ? 'Amounts' : null, hiding.names ? 'program and finding names' : null]
+    .filter(Boolean).join(', ');
+  btn.title = on ? `${what[0].toUpperCase()}${what.slice(1)} hidden — click to show` : 'Hide amounts and names';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+/**
+ * Cover the private fields of a form until Show is pressed. A field says what
+ * it holds with data-private="amount" or "name". Returns the same body.
+ */
+export function coverPrivate(body, onShow = null) {
+  const covered = $$('[data-private]', body)
+    .filter((node) => (node.dataset.private === 'amount' ? hiding.amounts : hiding.names));
+  if (!covered.length) return body;
+  const masks = covered.map((node) => {
+    const mask = el('div', { class: 'covered dim' }, MASK);
+    node.hidden = true;
+    node.after(mask);
+    return mask;
+  });
+  const bar = el('div', { class: 'cover-bar' },
+    el('span', {}, 'Private details are hidden'),
+    el('button', {
+      type: 'button',
+      class: 'btn-sm',
+      onClick: () => {
+        for (const node of covered) node.hidden = false;
+        for (const mask of masks) mask.remove();
+        bar.remove();
+        onShow?.();
+      },
+    }, 'Show'));
+  body.prepend(bar);
+  return body;
 }
 
 export function money(amount, currency = 'USD', { compact = false, force = false } = {}) {
-  if (privacyOn && !force) return MASK;
+  if (hiding.amounts && !force) return MASK;
   const value = Number(amount) || 0;
   try {
     return new Intl.NumberFormat(undefined, {

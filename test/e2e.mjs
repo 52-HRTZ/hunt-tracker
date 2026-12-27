@@ -57,6 +57,8 @@ async function launch() {
   });
   let [sw] = ctx.serviceWorkers();
   if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 20000 });
+  // The app starts hidden after every Chrome start; these checks read real values.
+  await sw.evaluate(() => chrome.storage.session.set({ privacyChosen: true }));
   const id = new URL(sw.url()).host;
   return { ctx, id };
 }

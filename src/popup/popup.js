@@ -10,7 +10,7 @@ import * as repo from '../lib/repo.js';
 import { bindDraftForm } from '../lib/drafts.js';
 // The very same component the dashboard uses, so the two cannot drift.
 import {
-  combobox, quickPicks, setProgramAliases, programLabel, setPrivacy as setPrivacyFlag,
+  combobox, quickPicks, MASK, setProgramAliases, programLabel, setPrivacy, syncPrivacyButton, hidesAmounts,
 } from '../app/ui.js';
 import * as store from '../lib/store.js';
 import { getSettings } from '../lib/db.js';
@@ -26,7 +26,8 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   settings: null,
-  hideBounties: false,
+  hidden: false,
+  hideWhat: 'both',
   programs: [],
   active: null,
   tickHandle: null,
@@ -73,7 +74,7 @@ function fillSelect(select, items, selectedValue, { placeholder = null } = {}) {
 function money(amount, currency = 'USD') {
   // Privacy mode is shared with the dashboard through prefs, so a toggle in
   // either surface masks both.
-  if (state.hideBounties) return '\u2022\u2022\u2022\u2022';
+  if (hidesAmounts()) return MASK;
   try {
     return new Intl.NumberFormat(undefined, {
       style: 'currency', currency, maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
@@ -130,24 +131,18 @@ function syncTopicField() {
 
 /* -------------------------------------------------------------- privacy -- */
 
-function syncPrivacyButton() {
-  const btn = $('privacy-toggle');
-  if (!btn) return;
-  setPrivacyFlag(state.hideBounties);
-  btn.classList.toggle('is-on', state.hideBounties);
-  btn.setAttribute('aria-pressed', String(state.hideBounties));
-  btn.title = state.hideBounties
-    ? 'Amounts, target names and finding titles hidden — click to show'
-    : 'Hide amounts, target names and finding titles';
-  btn.textContent = state.hideBounties ? '\u25CE' : '\u25C9';
+function applyPrivacy({ hideBounties, hideWhat }) {
+  state.hidden = Boolean(hideBounties);
+  state.hideWhat = hideWhat;
+  setPrivacy(state.hidden, hideWhat);
+  syncPrivacyButton($('privacy-toggle'));
 }
 
 async function togglePrivacy() {
-  state.hideBounties = !state.hideBounties;
-  syncPrivacyButton();
+  applyPrivacy({ hideBounties: !state.hidden, hideWhat: state.hideWhat });
   try {
     await render();
-    await store.setPrefs({ hideBounties: state.hideBounties });
+    await store.setHidden(state.hidden);
   } catch (err) {
     fail(err, 'saving privacy mode');
   }
@@ -478,8 +473,7 @@ async function boot() {
     setProgramAliases(programs);
     state.prefsProgramId = prefs.lastProgramId;
     state.prefsActivity = prefs.lastActivity;
-    state.hideBounties = prefs.hideBounties === true;
-    syncPrivacyButton();
+    applyPrivacy(prefs);
 
     fillSelect($('np-platform'), PLATFORMS.map((p) => ({ value: p, label: p })), 'HackerOne');
     await Promise.all([buildTypeCombo(settings), buildTopicCombo()]);
@@ -526,10 +520,9 @@ store.onChange((changes) => {
   if ('activeSession' in changes) render().catch((err) => fail(err, 'syncing'));
   // The dashboard can flip privacy mode; follow it without a reopen.
   if ('prefs' in changes) {
-    const next = changes.prefs.newValue?.hideBounties === true;
-    if (next !== state.hideBounties) {
-      state.hideBounties = next;
-      syncPrivacyButton();
+    const next = changes.prefs.newValue ?? {};
+    if (Boolean(next.hideBounties) !== state.hidden) {
+      applyPrivacy(next);
       render().catch((err) => fail(err, 'syncing privacy'));
     }
   }

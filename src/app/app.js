@@ -9,7 +9,7 @@
 
 import {
   el, clear, $, $$, toast, reportError, errorPanel,
-  setPrivacy, isPrivate, releaseModalKeys, setProgramAliases, programLabel,
+  setPrivacy, isPrivate, syncPrivacyButton, releaseModalKeys, setProgramAliases, programLabel,
 } from './ui.js';
 import * as repo from '../lib/repo.js';
 import * as store from '../lib/store.js';
@@ -69,35 +69,22 @@ async function loadData() {
   state.data = await repo.loadAll();
   state.active = state.data.active;
   state.period = state.data.prefs.dashboardPeriod ?? state.period;
-  setPrivacy(state.data.prefs.hideBounties === true);
+  setPrivacy(state.data.prefs.hideBounties, state.data.prefs.hideWhat);
   // Aliases are derived from creation order, so they stay the same across
   // screens and renders — a chart masked today matches one masked tomorrow.
   setProgramAliases(state.data.programs);
-  syncPrivacyButton();
+  syncPrivacyButton($('#privacy-toggle'));
 }
 
 /* --------------------------------------------------------------- privacy -- */
 
-function syncPrivacyButton() {
-  const btn = $('#privacy-toggle');
-  if (!btn) return;
-  const on = isPrivate();
-  btn.classList.toggle('is-on', on);
-  btn.setAttribute('aria-pressed', String(on));
-  btn.title = on
-    ? 'Amounts, target names and finding titles hidden — click to show'
-    : 'Hide amounts, target names and finding titles';
-  // Open eye when amounts are visible, closed eye when they are masked.
-  btn.textContent = on ? '\u25CE' : '\u25C9';
-}
-
 async function togglePrivacy() {
   const next = !isPrivate();
-  setPrivacy(next);
-  syncPrivacyButton();
+  setPrivacy(next, state.data?.prefs.hideWhat);
+  syncPrivacyButton($('#privacy-toggle'));
   render();
   try {
-    await store.setPrefs({ hideBounties: next });
+    await store.setHidden(next);
     if (state.data) state.data.prefs = { ...state.data.prefs, hideBounties: next };
   } catch (err) {
     console.warn('[bug-hunt-tracker] could not persist privacy mode', err);
@@ -286,10 +273,10 @@ async function boot() {
   store.onChange(async (changes) => {
     if ('prefs' in changes) {
       if (state.data) state.data.prefs = { ...state.data.prefs, ...changes.prefs.newValue };
-      const next = changes.prefs.newValue?.hideBounties === true;
-      if (next !== isPrivate()) {
-        setPrivacy(next);
-        syncPrivacyButton();
+      const { hideBounties: next, hideWhat } = changes.prefs.newValue ?? {};
+      if (Boolean(next) !== isPrivate()) {
+        setPrivacy(next, hideWhat);
+        syncPrivacyButton($('#privacy-toggle'));
         if ($('.modal-backdrop')) state.stale = true;
         else render();
       }

@@ -9,7 +9,7 @@
 
 import {
   el, clear, sectionCard, table, money, pill, toast, reportError, coarseDuration,
-  combobox, modal, programLabel, numberInput, findingTitle, isPrivate, MASK, quickPicks, segmented,
+  combobox, modal, programLabel, numberInput, findingTitle, hidesNames, coverPrivate, MASK, quickPicks, segmented,
   currencyNote, maskDetail,
 } from '../ui.js';
 import {
@@ -32,7 +32,7 @@ const FIELD_LABELS = {
 };
 
 /** Local UI state that must survive a re-render of the list. */
-const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, creating: false, newProgramId: null, scrollTop: 0,
+const ui = { statusFilter: 'all', programFilter: 'all', search: '', editingId: null, shownId: null, creating: false, newProgramId: null, scrollTop: 0,
   // The open year and quarter, and the month, week or day picked inside it.
   // An undefined quarter means "wherever the newest finding is"; null is closed.
   year: null, quarter: undefined, scope: null };
@@ -366,7 +366,7 @@ function renderEditor(finding, ctx) {
     max: dateKey(),
   });
 
-  const close = () => { ui.editingId = null; ui.creating = false; ctx.rerender(); };
+  const close = () => { ui.shownId = null; ui.editingId = null; ui.creating = false; ctx.rerender(); };
 
   // Closing the editor must NOT wipe what was typed — that is the accident the
   // draft exists for. Only a successful save or an explicit Discard clears it.
@@ -390,6 +390,12 @@ function renderEditor(finding, ctx) {
       statusPicker.sync();
     },
   });
+  // Privacy mode covers these three until Show is pressed, for this finding only.
+  if (!isNew && ui.shownId !== finding.id) {
+    titleInput.dataset.private = 'name';
+    notesInput.dataset.private = 'name';
+    bountyInput.dataset.private = 'amount';
+  }
   draft.restore().then((restored) => {
     if (restored) toast('Restored your unsaved draft');
   });
@@ -424,6 +430,7 @@ function renderEditor(finding, ctx) {
         toast(`Finding #${created.ref} created`);
         ui.creating = false;
         ui.editingId = created.id;
+        ui.shownId = created.id; // just typed: nothing to protect yet
         // Open the calendar where the new finding landed.
         Object.assign(ui, { year: new Date(created.createdAt).getFullYear(), scope: monthKey(created.createdAt) });
         ui.quarter = `${ui.year}-Q${Math.ceil((new Date(created.createdAt).getMonth() + 1) / 3)}`;
@@ -441,7 +448,7 @@ function renderEditor(finding, ctx) {
   }
 
   async function remove() {
-    if (!confirm(`Delete finding #${finding.ref} "${finding.title}" and its history? This cannot be undone.`)) return;
+    if (!confirm(`Delete finding #${finding.ref} "${findingTitle(finding)}" and its history? This cannot be undone.`)) return;
     try {
       await repo.deleteFinding(finding.id);
       await draft.clear();
@@ -493,7 +500,7 @@ function renderEditor(finding, ctx) {
   return modal({
     title: isNew ? 'New finding' : `Finding #${finding.ref}`,
     wide: true,
-    body,
+    body: coverPrivate(body, () => { ui.shownId = finding.id; }),
     onClose: close,
     actions: [
       finding ? el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete') : null,
@@ -507,7 +514,7 @@ function renderEditor(finding, ctx) {
 
 /** Only web addresses become links; anything else is shown as plain text. */
 function savedLink(url) {
-  return /^https?:\/\//i.test(url) && !isPrivate()
+  return /^https?:\/\//i.test(url) && !hidesNames()
     ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url)
     : maskDetail(url);
 }
@@ -525,7 +532,7 @@ function renderHistory(finding, history, programs) {
     if (field === 'status') return STATUS_BY_ID[value]?.label ?? value;
     if (field === 'severity') return SEVERITY_BY_ID[value]?.label ?? value;
     if (field === 'programId') return programLabel(value, programs.find((p) => p.id === value)?.name);
-    if (field === 'title' && isPrivate()) return MASK;
+    if (field === 'title' && hidesNames()) return MASK;
     if (field === 'bounty') return money(Number(value) || 0, finding.currency);
     return String(value);
   };
@@ -594,4 +601,5 @@ export function vulnTypeOptions(settings) {
 export function closeEditor() {
   ui.creating = false;
   ui.editingId = null;
+  ui.shownId = null;
 }

@@ -8,7 +8,7 @@
  */
 
 import {
-  el, svgEl, money, num, toast, reportError, isPrivate, MASK, modal,
+  coverPrivate, el, svgEl, money, num, toast, reportError, hidesAmounts, MASK, modal,
   numberInput, programLabel, currencyNote, sectionCard, segmented,
 } from '../ui.js';
 import { GOAL_TYPES, GOAL_TYPE_BY_ID, monthKeyOf } from '../../lib/models.js';
@@ -91,7 +91,7 @@ export function goalCard(goal, ctx) {
   const state = STATES[p.state];
   const amount = (v) => formatAmount(goal.type, v, currency);
   const rough = (v) => formatRough(goal.type, v, currency);
-  const masked = goal.type === 'money' && isPrivate();
+  const masked = goal.type === 'money' && hidesAmounts();
 
   const chip = p.state === 'ahead' || p.state === 'behind'
     ? `${masked ? '' : `${rough(Math.abs(p.delta))} `}${state.label}` : state.label;
@@ -309,6 +309,7 @@ function renderEditor(goal, ctx, month) {
     placeholder: '100',
     title: 'Type any number, decimals allowed',
   });
+  if (goal?.type === 'money') targetInput.dataset.private = 'amount';
   const daysInput = numberInput({ value: formatNumberValue(values.days), integer: true });
 
   const programSelect = el('select', {},
@@ -341,7 +342,7 @@ function renderEditor(goal, ctx, month) {
     const amount = (v) => formatAmount(type.id, v, settings.defaultCurrency);
     suggestion.append(`Before: ${past.map((p) => `${formatMonthLong(p.month).replace(/ \d{4}$/, '')} ${amount(p.done)}`).join(' · ')}`);
     // The button would put the hidden amount into the field.
-    if (type.unit !== 'money' || !isPrivate()) {
+    if (type.unit !== 'money' || !hidesAmounts()) {
       suggestion.append(el('button', {
         type: 'button', class: 'btn-sm',
         onClick: () => {
@@ -428,14 +429,14 @@ function renderEditor(goal, ctx, month) {
   return modal({
     title: isNew ? 'New goal' : 'Edit goal',
     onClose: close,
-    body: el('div', { class: 'editor-form' },
+    body: coverPrivate(el('div', { class: 'editor-form' },
       field('What to measure', typePicker.wrap),
       field('Period', periodPicker.wrap),
       field(targetLabel, targetInput, suggestion),
       el('div', { class: 'field-row' },
         field('Scope', programSelect),
         field('Repeat', repeatPicker.wrap)),
-      field('Complete within (days)', daysInput, daysHint)),
+      field('Complete within (days)', daysInput, daysHint))),
     actions: [
       el('span', { style: { flex: '1' } }),
       el('button', { class: 'btn-sm', onClick: discard }, 'Discard draft'),

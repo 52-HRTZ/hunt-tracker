@@ -176,3 +176,7 @@ main { padding: 14px 12px 6px; }
 }
 
 .head-actions { display: flex; align-items: center; gap: 2px; }
+
+/* The "Hidden" label takes the room of the app's name; the mark stays. */
+.pop-head { white-space: nowrap; }
+.pop-head:has(.privacy-btn.is-on) .brand-mark + span { display: none; }

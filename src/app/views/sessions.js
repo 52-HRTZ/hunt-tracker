@@ -6,7 +6,7 @@
  */
 
 import {
-  el, modal, combobox, toast, reportError, programLabel, maskDetail,
+  el, modal, combobox, toast, reportError, programLabel, maskDetail, coverPrivate,
 } from '../ui.js';
 import { STUDY_ACTIVITY } from '../../lib/models.js';
 import { knownTopics } from '../../lib/analytics.js';
@@ -241,7 +241,7 @@ function renderEditor(session, ctx, preset = {}) {
   const endValue = session ? formatTimeOfDay(session.endTime) : '';
   const start = el('input', { type: 'time', value: startValue });
   const end = el('input', { type: 'time', value: endValue });
-  const note = el('input', { type: 'text', value: values.note ?? '', maxlength: '200' });
+  const note = el('input', { type: 'text', dataset: isNew ? null : { private: 'name' }, value: values.note ?? '', maxlength: '200' });
 
   const topicField = field('Topic', topic.wrap);
   const syncTopic = () => { topicField.hidden = activity.value !== STUDY_ACTIVITY; };
@@ -316,12 +316,12 @@ function renderEditor(session, ctx, preset = {}) {
   return modal({
     title: isNew ? 'Add session' : 'Edit session',
     onClose: close,
-    body: el('div', { class: 'editor-form' },
+    body: coverPrivate(el('div', { class: 'editor-form' },
       el('div', { class: 'field-row' }, field('Activity', activity), field('Program', program)),
       topicField,
       el('div', { class: 'field-row' }, field('Date', day), field('Start', start), field('End', end)),
       el('div', { class: 'dim hint' }, 'An end time earlier than the start means the session ran past midnight.'),
-      field('Note (optional)', note)),
+      field('Note (optional)', note))),
     actions: [
       isNew ? null : el('button', { class: 'btn-danger btn-sm', onClick: remove }, 'Delete'),
       el('span', { style: { flex: '1' } }),

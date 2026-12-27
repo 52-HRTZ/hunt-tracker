@@ -5,7 +5,7 @@
 
 import {
   el, statTile, sectionCard, columnChart, money, num, programLabel,
-  findingTitle, periodBar, deltaBadge, currencyNote, isPrivate,
+  findingTitle, periodBar, deltaBadge, currencyNote, hidesAmounts,
 } from '../ui.js';
 import {
   summarize, dailySeries, seriesBounds, dayReport, activeDayKeys, currentStreak,
@@ -30,7 +30,7 @@ export function renderDashboard(root, ctx) {
 
   const compare = (key, format) => (before
     ? deltaBadge(now[key], before[key], { label: previous.label, format }) : null);
-  const compareMoney = (key) => (isPrivate() ? null : compare(key, (v) => money(v, currency)));
+  const compareMoney = (key) => (hidesAmounts() ? null : compare(key, (v) => money(v, currency)));
 
   const kpis = el('div', { class: 'stat-grid hero-grid' },
     statTile('Focused Time', formatDuration(now.focusedMs), { sub: compare('focusedMs', formatDuration) }),
