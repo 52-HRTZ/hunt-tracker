@@ -8,7 +8,7 @@ html { overflow-x: hidden; }
     radial-gradient(330px 280px at 0 105%, var(--glow-2), transparent 72%),
     var(--bg);
 }
-:root:root[data-glass='liquid'] {
+:root:root:is([data-glass='liquid'], [data-glass='vivid']) {
   background:
     radial-gradient(300px 250px at 100% -20px, var(--glow-1), transparent 72%),
     radial-gradient(240px 220px at -10% 42%, var(--glow-2), transparent 72%),
@@ -224,3 +224,8 @@ main { padding: 12px 12px 4px; }
 /* The "Hidden" label takes the room of the app's name; the mark stays. */
 .pop-head { white-space: nowrap; }
 .pop-head:has(.privacy-btn.is-on) .brand-mark + span { display: none; }
+
+/* The Vivid style gives each of today's numbers its colour. */
+:root[data-glass='vivid'] .tstat:nth-child(1) .tstat-v { color: color-mix(in srgb, var(--tint1) 50%, var(--text)); }
+:root[data-glass='vivid'] .tstat:nth-child(2) .tstat-v { color: color-mix(in srgb, var(--tint3) 50%, var(--text)); }
+:root[data-glass='vivid'] .tstat:nth-child(3) .tstat-v { color: color-mix(in srgb, var(--tint4) 50%, var(--text)); }

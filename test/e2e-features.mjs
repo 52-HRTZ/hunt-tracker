@@ -1771,6 +1771,29 @@ await check('theme: the popup wears it from its first paint', async () => {
   await pop.close();
 });
 
+await check('theme: Vivid paints with gradients, and its light theme is light everywhere', async () => {
+  await page.click('[data-k="glass-vivid"]');
+  await page.click('[data-k="preset-daylight"]');
+  await page.waitForTimeout(150);
+  const seen = await page.evaluate(() => ({
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+    bar: getComputedStyle(document.querySelector('.chart-svg rect[fill="var(--chart)"]')).fill,
+    active: getComputedStyle(document.querySelector('.nav-btn.is-active')).backgroundImage,
+    maps: ['.map-legend:not(.map-study)', '.map-study'].map((m) => getComputedStyle(document.querySelector(`${m} .level-4`)).backgroundColor),
+  }));
+  assert(seen.maps[0] === 'rgb(255, 95, 168)' && seen.maps[1] === 'rgb(224, 138, 0)', `hunt and study maps: ${seen.maps}`);
+  assert(seen.scheme === 'light' && /paint-bars/.test(seen.bar) && /gradient/.test(seen.active), JSON.stringify(seen));
+  const pop = await session.ctx.newPage();
+  watch(pop, 'popup-light');
+  await pop.goto(popupUrl());
+  await pop.waitForSelector('#view-idle:not([hidden])');
+  const popup = await pop.evaluate(() => [document.documentElement.dataset.scheme, getComputedStyle(document.documentElement).backgroundColor]);
+  assert(popup[0] === 'light' && popup[1] === 'rgb(238, 241, 255)', JSON.stringify(popup));
+  await pop.close();
+  await page.click('[data-k="preset-neon"]');
+  assert(await page.evaluate(() => document.documentElement.dataset.scheme) === 'dark', 'still light');
+});
+
 await check('theme: a hard to read colour is flagged and one click fixes it', async () => {
   await page.click('[data-k="part-money"]');
   await setInput('[data-k="color-money"]', '#0a4a28');

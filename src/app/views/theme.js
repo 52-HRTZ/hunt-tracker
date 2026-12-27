@@ -13,7 +13,7 @@ import { saveSettings } from '../../lib/db.js';
 import { FINDING_STATUSES, SEVERITIES, newId } from '../../lib/models.js';
 import {
   GLASS_STYLES, PARTS, PRESETS, PRESET_BY_ID, MIDDLE,
-  readTheme, readSavedThemes, saveThemeAs, presetTheme, presetOf, sameTheme,
+  readTheme, readSavedThemes, saveThemeAs, presetTheme, presetOf, sameTheme, colorsOf,
   pickedColor, withColor, withPart, themeVars, themeColors, hardToRead, applyTheme,
 } from '../../lib/theme.js';
 
@@ -111,7 +111,7 @@ export function renderTheme(root, ctx) {
   function glassPanel() {
     return el('section', { class: 'panel' },
       el('div', { class: 'panel-head' }, el('h3', {}, '1. Glass')),
-      el('div', { class: 'theme-tiles' }, GLASS_STYLES.map((style) => {
+      el('div', { class: 'theme-tiles theme-tiles-4' }, GLASS_STYLES.map((style) => {
         const own = presetTheme(PRESETS.find((p) => p.glass === style.id).id);
         return tile(`glass-${style.id}`, style.label, own, theme.glass === style.id, () => {
           if (theme.glass === style.id) return;
@@ -158,7 +158,7 @@ export function renderTheme(root, ctx) {
     },
       el('strong', {}, part.label),
       mine.length ? el('span', { class: 'part-hard' }, `${mine.length} hard to read`) : null,
-      el('span', { class: 'part-dots' }, part.colors.map(([key]) => el('i', { style: { background: colors[key] } }))),
+      el('span', { class: 'part-dots' }, colorsOf(part, theme).map(([key]) => el('i', { style: { background: colors[key] } }))),
       el('span', { class: 'part-from dim' }, `${PRESET_BY_ID[own.from].label}${changed ? ', changed' : ''}`),
       el('span', { class: 'dim' }, open ? '▾' : '▸'));
     if (!open) return el('div', { class: 'part' }, head);
@@ -177,7 +177,7 @@ export function renderTheme(root, ctx) {
             type: 'button', class: 'btn-ghost btn-sm', dataset: { k: `${bodyId}-reset` },
             onClick: () => change(withPart(theme, part.id, { colors: {}, level: MIDDLE })),
           }, 'Reset') : null),
-        el('div', { class: 'part-colors' }, part.colors.map(([key, label]) => colorRow(part, key, label, mine.find((h) => h.key === key)))),
+        el('div', { class: 'part-colors' }, colorsOf(part, theme).map(([key, label]) => colorRow(part, key, label, mine.find((h) => h.key === key)))),
         part.level ? slider(`${bodyId}-level`, part.level, own.level, (level) => withPart(theme, part.id, { level })) : null));
   }
 
@@ -218,7 +218,7 @@ export function renderTheme(root, ctx) {
       el('div', { class: 'stat-grid' },
         statTile('Focused time', durationText(86.2 * 3600000), { sub: el('span', {}, el('span', { class: 'delta-down' }, '▼ 2%'), ' vs last month') }),
         statTile('Paid bounty', money(1500), { tone: 'money', sub: el('span', { class: 'streak-badge' }, '7 day streak') })),
-      columnChart(hours.map((value, i) => ({ value, label: `Day ${i + 1}`, highlight: i === 10 })), { height: 90, format: (v) => `${v}h` }),
+      columnChart(hours.map((value, i) => ({ value, label: `Day ${i + 1}`, highlight: i === 10 })), { format: (v) => `${v}h` }),
       el('div', { class: 'preview-row' },
         ring(0.71, 'var(--chart)', '71%'), ring(1, 'var(--go-hi)', '✓'),
         el('div', { class: 'preview-maps' },

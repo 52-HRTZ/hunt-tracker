@@ -534,7 +534,7 @@
   background: var(--sheen), var(--float);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shine), 0 24px 70px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shine), 0 24px 70px var(--shade);
   overflow: hidden;
 }
 .modal-wide { max-width: 940px; }
@@ -683,6 +683,8 @@
 .theme-slider output { min-width: 24px; text-align: right; }
 input[type="range"] { flex: 1; width: auto; min-width: 60px; height: 20px; padding: 0; border: none; background: none; accent-color: var(--accent); cursor: pointer; }
 
+.theme-tiles-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
 .parts { display: flex; flex-direction: column; gap: 6px; }
 .part { border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
 .part-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; text-align: left; background: transparent; border-color: transparent; }
@@ -730,3 +732,39 @@ input[type="range"] { flex: 1; width: auto; min-width: 60px; height: 20px; paddi
   .theme-top, .theme-main { grid-template-columns: minmax(0, 1fr); }
   .theme-preview { position: static; }
 }
+
+/* ---------------------------------------------------------- vivid style -- */
+
+:root[data-glass='vivid'] :is(.stat, .quarter-card):nth-child(4n + 1) { --card-tint: var(--tint1); }
+:root[data-glass='vivid'] :is(.stat, .quarter-card):nth-child(4n + 2) { --card-tint: var(--tint2); }
+:root[data-glass='vivid'] :is(.stat, .quarter-card):nth-child(4n + 3) { --card-tint: var(--tint3); }
+:root[data-glass='vivid'] :is(.stat, .quarter-card):nth-child(4n + 4) { --card-tint: var(--tint4); }
+/* A colour for each card. Drawn over the usual card, so it stays glass. */
+:root[data-glass='vivid'] :is(.stat, .quarter-card), :root[data-glass='vivid'] .quarter-card:hover:not(:disabled) {
+  background: linear-gradient(150deg, color-mix(in srgb, var(--card-tint) var(--tint), transparent), transparent 75%), var(--bg-raised);
+  border-color: color-mix(in srgb, var(--card-tint) 42%, transparent);
+}
+:root[data-glass='vivid'] .quarter-card.is-open, :root[data-glass='vivid'] .quarter-card.is-open:hover:not(:disabled) {
+  border-color: var(--card-tint);
+  box-shadow: 0 0 0 1px var(--card-tint), 0 6px 24px color-mix(in srgb, var(--card-tint) 32%, transparent);
+}
+
+.paint { position: absolute; width: 0; height: 0; }
+.paint stop:nth-child(1) { stop-color: var(--chart); }
+.paint stop:nth-child(2) { stop-color: var(--chart2); }
+.paint stop:nth-child(3) { stop-color: var(--chart3); }
+:root[data-glass='vivid'] .chart-svg rect[fill='var(--chart)'] { fill: url(#paint-bars); }
+:root[data-glass='vivid'] .chart-svg { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--chart2) 38%, transparent)); }
+:root[data-glass='vivid'] :is(.goal-ring, .preview-ring) circle[stroke='var(--chart)'] { stroke: url(#paint-ring); }
+
+/* The map climbs through the same colours as the bars. */
+:root[data-glass='vivid'] .map-day.level-1:not(.map-study *, :disabled) { background: color-mix(in srgb, var(--chart3) 42%, transparent); }
+:root[data-glass='vivid'] .map-day.level-2:not(.map-study *, :disabled) { background: var(--chart3); }
+:root[data-glass='vivid'] .map-day.level-3:not(.map-study *, :disabled) { background: var(--chart2); }
+:root[data-glass='vivid'] .map-day.level-4:not(.map-study *, :disabled) { background: var(--chart); }
+:root[data-glass='vivid'] .program-weeks .has-time { background: linear-gradient(var(--chart), var(--chart2)); }
+
+.theme-art[data-glass='vivid'] .art-col { background: linear-gradient(var(--chart), var(--chart2), var(--chart3)); }
+.theme-art[data-glass='vivid'] .art-dot { background: linear-gradient(90deg, var(--fill1), var(--fill2)); }
+.theme-art[data-glass='vivid'] .art-bar { border-radius: 6px; }
+.theme-art[data-glass='vivid'] .art-card { border-radius: 8px; }

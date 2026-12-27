@@ -39,18 +39,21 @@ export const FINDING_STATUSES = [
   { id: 'paid', label: 'Paid', color: 'var(--st-paid)' },
 ];
 
+// Leaning on the text colour keeps these readable on a light theme as well.
+const old = (hex) => `color-mix(in srgb, ${hex} 68%, var(--text))`;
+
 /**
  * Statuses from before 2027. They can no longer be picked, but a finding saved
  * with one keeps it until its owner picks another: calling a "New" finding
  * "Reported" would claim a report that was never sent.
  */
 export const OLD_STATUSES = [
-  { id: 'new', label: 'New', color: '#94a3b8' },
-  { id: 'testing', label: 'Testing', color: '#a78bfa' },
-  { id: 'confirmed', label: 'Confirmed', color: '#38bdf8' },
-  { id: 'pending', label: 'Pending Program', color: '#2dd4bf' },
-  { id: 'rejected', label: 'Rejected', color: '#f87171' },
-  { id: 'closed', label: 'Closed', color: '#9aa6ba' },
+  { id: 'new', label: 'New', color: old('#94a3b8') },
+  { id: 'testing', label: 'Testing', color: old('#a78bfa') },
+  { id: 'confirmed', label: 'Confirmed', color: old('#38bdf8') },
+  { id: 'pending', label: 'Pending Program', color: old('#2dd4bf') },
+  { id: 'rejected', label: 'Rejected', color: old('#f87171') },
+  { id: 'closed', label: 'Closed', color: old('#9aa6ba') },
 ];
 
 export const STATUS_BY_ID = Object.fromEntries([...FINDING_STATUSES, ...OLD_STATUSES].map((s) => [s.id, s]));

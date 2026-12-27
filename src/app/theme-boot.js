@@ -6,6 +6,7 @@ try {
   if (paint) {
     const root = document.documentElement;
     root.dataset.glass = paint.glass;
+    root.dataset.scheme = paint.scheme;
     root.style.colorScheme = paint.scheme;
     for (const [name, value] of Object.entries(paint.vars)) root.style.setProperty(name, value);
   }

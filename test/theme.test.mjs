@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 import {
   PARTS, PRESETS, GLASS_STYLES, DEFAULT_THEME, MAX_SAVED, presetTheme, presetOf, readTheme, readSavedThemes,
-  saveThemeAs, sameTheme, withColor, withPart, pickedColor, themeVars, themeColors, hardToRead,
+  saveThemeAs, sameTheme, withColor, withPart, colorsOf, pickedColor, themeVars, themeColors, hardToRead,
 } from '../src/lib/theme.js';
 
 const css = fs.readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
@@ -15,8 +15,9 @@ test('the stylesheet starts out as the default theme', () => {
   }
 });
 
-test('each glass style has three ready themes, all complete and readable', () => {
-  for (const style of GLASS_STYLES) assert.equal(PRESETS.filter((p) => p.glass === style.id).length, 3);
+test('the ready themes are complete and readable', () => {
+  const perStyle = GLASS_STYLES.map((s) => PRESETS.filter((p) => p.glass === s.id).length);
+  assert.deepEqual(perStyle, [3, 3, 3, 5]);
   for (const preset of PRESETS) {
     for (const part of PARTS) for (const [key] of part.colors) assert.match(preset.colors[key], /^#[0-9a-f]{6}$/, `${preset.id} ${key}`);
     assert.deepEqual(hardToRead(presetTheme(preset.id)), [], preset.id);
@@ -46,6 +47,16 @@ test('parts mix, and putting a colour back counts as no change', () => {
   theme = withColor(theme, 'charts', 'chart', '#2dd4bf');
   assert.equal(themeVars(theme)['--chart'], '#2dd4bf');
   assert.ok(sameTheme(withColor(theme, 'charts', 'chart', pickedColor(before, 'charts', 'chart')), before));
+});
+
+test('gradient colours are only offered, and only checked, in the Vivid style', () => {
+  const charts = PARTS.find((p) => p.id === 'charts');
+  const keys = (theme) => colorsOf(charts, theme).map(([key]) => key);
+  assert.ok(keys(presetTheme('neon')).includes('chart2'));
+  assert.ok(!keys(presetTheme('graphite')).includes('chart2'));
+  const hidden = withColor(DEFAULT_THEME, 'charts', 'chart2', '#1b1d21');
+  assert.deepEqual(hardToRead(hidden), []);
+  assert.ok(hardToRead({ ...hidden, glass: 'vivid' }).some((h) => h.key === 'chart2'));
 });
 
 test('levels turn a part up and down without inventing colour', () => {

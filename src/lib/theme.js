@@ -8,12 +8,18 @@
  */
 
 export const GLASS_STYLES = [
-  { id: 'soft', label: 'Subtle', detail: 'Flat and calm', card: 0.86, glow: 0.2, blur: 10 },
-  { id: 'mac', label: 'Mac', detail: 'Floating bar, frosted menus', card: 0.5, glow: 0.4, blur: 22 },
-  { id: 'liquid', label: 'Liquid', detail: 'Bright and see-through', card: 0.6, glow: 0.62, blur: 30 },
+  { id: 'soft', label: 'Subtle', detail: 'Flat, calm', card: 0.86, glow: 0.2, blur: 10 },
+  { id: 'mac', label: 'Mac', detail: 'Frosted', card: 0.5, glow: 0.4, blur: 22 },
+  { id: 'liquid', label: 'Liquid', detail: 'See-through', card: 0.6, glow: 0.62, blur: 30 },
+  // Liquid's shape, with gradients, a glow and a colour for each card.
+  { id: 'vivid', label: 'Vivid', detail: 'Full of colour', card: 0.6, glow: 0.62, blur: 30 },
 ];
 
-/** The parts that can be themed on their own. `level` names their slider. */
+/**
+ * The parts that can be themed on their own. `level` names their slider. A
+ * colour marked VIVID only shows in the Vivid style, so only there is it offered.
+ */
+const VIVID = true;
 export const PARTS = [
   {
     id: 'background', label: 'Background', level: 'Glow',
@@ -21,15 +27,18 @@ export const PARTS = [
   },
   {
     id: 'cards', label: 'Cards and menu', level: null, // the glass amount does this
-    colors: [['card', 'Cards'], ['menu', 'Menu and dialogs'], ['field', 'Fields']],
+    colors: [['card', 'Cards'], ['menu', 'Menu and dialogs'], ['field', 'Fields'],
+      ['tint1', 'Card tint 1', VIVID], ['tint2', 'Card tint 2', VIVID], ['tint3', 'Card tint 3', VIVID], ['tint4', 'Card tint 4', VIVID]],
   },
   {
     id: 'buttons', label: 'Buttons and links', level: 'Intensity',
-    colors: [['accent', 'Main colour'], ['go', 'Start'], ['stop', 'Stop'], ['info', 'Links']],
+    colors: [['accent', 'Main colour'], ['go', 'Start'], ['stop', 'Stop'], ['info', 'Links'],
+      ['fill1', 'Gradient start', VIVID], ['fill2', 'Gradient end', VIVID]],
   },
   {
     id: 'charts', label: 'Charts', level: 'Intensity',
-    colors: [['chart', 'Bars, rings and map'], ['study', 'Study'], ['good', 'Reached'], ['bad', 'Missed']],
+    colors: [['chart', 'Bars, rings and map'], ['study', 'Study'], ['good', 'Reached'], ['bad', 'Missed'],
+      ['chart2', 'Gradient middle', VIVID], ['chart3', 'Gradient end', VIVID]],
   },
   {
     id: 'text', label: 'Text', level: 'Brightness',
@@ -63,9 +72,11 @@ const BASE = {
   'st-reported': '#aaa8ff', 'st-triaged': '#ffd426', 'st-duplicate': '#dcae84', 'st-informative': '#9fabbd',
   'st-needs-info': '#5cc8f5', 'st-na': '#ff8a80', 'st-spam': '#ec8bfb', 'st-paid': '#3ddc84',
   money: '#3ddc84', warn: '#ffd426',
+  tint1: '#b86410', tint2: '#1f8f58', tint3: '#3673b8', tint4: '#7a62c8',
+  fill1: '#e0620d', fill2: '#d93a78', chart2: '#ff6a3d', chart3: '#f0338f',
 };
 
-/** Three ready themes for each glass style. The first of a style is its own look. */
+/** The ready themes of each glass style. The first of a style is its own look. */
 export const PRESETS = [
   { id: 'classic', label: 'Classic', glass: 'soft', colors: {
     bg: '#0b1017', glow1: '#2b4a72', glow2: '#5b3a22', card: '#141d28', menu: '#17212d', field: '#0a0f16',
@@ -99,6 +110,45 @@ export const PRESETS = [
   { id: 'ember', label: 'Ember', glass: 'liquid', colors: {
     bg: '#210c10', glow1: '#c8452a', glow2: '#8c2a80', card: '#1b090e', menu: '#34141c', field: '#0f0508',
     accent: '#ffb14a', chart: '#ff8a5c', textDim: '#e2cdcd', textMute: '#d2b9bc',
+  } },
+  { id: 'neon', label: 'Neon', glass: 'vivid', colors: {
+    bg: '#0a0a24', glow1: '#4b2be0', glow2: '#a81a7d', card: '#12103a', menu: '#1a1650', field: '#080720',
+    tint1: '#8b5cff', tint2: '#2ee6a6', tint3: '#36d6ff', tint4: '#ff4fc3',
+    accent: '#d0a8ff', go: '#7c4dff', stop: '#e8315f', info: '#5cd6ff', fill1: '#8450ff', fill2: '#e8359f',
+    chart: '#36d6ff', chart2: '#8b5cff', chart3: '#ff4fc3', study: '#ffb84d', good: '#2ee6a6', bad: '#ff8fa3',
+    text: '#f6f3ff', textDim: '#cfc9ee', textMute: '#c0b9e6', money: '#3df0b0', warn: '#ffc94d',
+  } },
+  { id: 'sunrise', label: 'Sunrise', glass: 'vivid', colors: {
+    bg: '#240d28', glow1: '#d1431f', glow2: '#a0208c', card: '#260d28', menu: '#3a1538', field: '#170719',
+    tint1: '#ff6a3d', tint2: '#5fe3a1', tint3: '#ffd24d', tint4: '#f0338f',
+    accent: '#ffc27d', go: '#ee4a2b', stop: '#d61f5c', info: '#ffb3d1', fill1: '#ec5425', fill2: '#e62a85',
+    chart: '#ffd24d', chart2: '#ff6a3d', chart3: '#f0338f', study: '#c792ff', good: '#5fe3a1', bad: '#ffaaaa',
+    text: '#fff6f0', textDim: '#f0d3d6', textMute: '#e6c9d0', money: '#6ff0b0', warn: '#ffd65c',
+  } },
+  { id: 'lagoon', label: 'Lagoon', glass: 'vivid', colors: {
+    bg: '#04202b', glow1: '#0b8573', glow2: '#1c56d8', card: '#052029', menu: '#0b3440', field: '#03131a',
+    tint1: '#2fe0bd', tint2: '#c4f55a', tint3: '#4aa3ff', tint4: '#ffd84d',
+    accent: '#5ff0c8', go: '#0c9870', stop: '#ea3b4d', info: '#7fd4ff', fill1: '#0b9886', fill2: '#2a78ea',
+    chart: '#c4f55a', chart2: '#2fe0bd', chart3: '#2f8bff', study: '#ffd84d', good: '#b8f04a', bad: '#ffb8b0',
+    text: '#f0fffb', textDim: '#d0eaea', textMute: '#c2e2e4', money: '#c4f55a', warn: '#ffd84d',
+  } },
+  { id: 'daylight', label: 'Daylight', glass: 'vivid', colors: {
+    bg: '#eef1ff', glow1: '#8fb2ff', glow2: '#ffb1d8', card: '#ffffff', menu: '#ffffff', field: '#dfe5fb',
+    tint1: '#7a4dff', tint2: '#12b26a', tint3: '#2f8bff', tint4: '#ff5fa8',
+    accent: '#4221ee', go: '#12a05c', stop: '#e0284f', info: '#1f5fe0', fill1: '#7a4dff', fill2: '#2f7ff0',
+    chart: '#ff5fa8', chart2: '#7a4dff', chart3: '#2f8bff', study: '#e08a00', good: '#086b40', bad: '#ba1a3f',
+    text: '#1a1838', textDim: '#474569', textMute: '#4f4c70', money: '#066a40', warn: '#764600',
+    // The shared ones are made for a dark page.
+    'sev-critical': '#cd0025', 'sev-high': '#a14e00', 'sev-medium': '#786000', 'sev-low': '#0064c0', 'sev-info': '#5a6a84',
+    'st-reported': '#504cff', 'st-triaged': '#786000', 'st-duplicate': '#935c2a', 'st-informative': '#586880',
+    'st-needs-info': '#09709a', 'st-na': '#c21000', 'st-spam': '#ae07c8', 'st-paid': '#157540',
+  } },
+  { id: 'moonlight', label: 'Moonlight', glass: 'vivid', colors: {
+    bg: '#14172e', glow1: '#4a6fd6', glow2: '#a34f86', card: '#1a1d3a', menu: '#242849', field: '#0d0f21',
+    tint1: '#8f6bff', tint2: '#2fd08a', tint3: '#4f9dff', tint4: '#ff74b4',
+    accent: '#cdbfff', go: '#12a05c', stop: '#e0284f', info: '#8fc0ff', fill1: '#7a4dff', fill2: '#2f7ff0',
+    chart: '#ff74b4', chart2: '#8f6bff', chart3: '#4f9dff', study: '#ffbe5c', good: '#45dc98', bad: '#ffa0b1',
+    text: '#f3f4ff', textDim: '#ccd0ec', textMute: '#c0c5e4', money: '#58e6a8', warn: '#ffcf66',
   } },
 ].map((p) => ({ ...p, colors: { ...BASE, ...p.colors } }));
 
@@ -171,6 +221,9 @@ export const sameTheme = (a, b) => JSON.stringify(readTheme(a)) === JSON.stringi
 
 /** The ready theme this is an untouched copy of, or null. */
 export const presetOf = (theme) => PRESETS.find((p) => sameTheme(theme, presetTheme(p.id))) ?? null;
+
+/** The colours of a part that this theme uses. */
+export const colorsOf = (part, theme) => part.colors.filter(([, , vivid]) => !vivid || theme.glass === 'vivid');
 
 /** A colour before its part's level is applied: what the colour picker shows. */
 export function pickedColor(theme, partId, key) {
@@ -264,6 +317,7 @@ function glassOf(theme) {
   };
 }
 
+const isLight = (hex) => luminance(rgbOf(hex)) > 0.35;
 const onColor = (hex) => (contrast(rgbOf(hex), [255, 255, 255]) >= 3 ? '#ffffff' : '#140c04');
 
 /* The CSS name of each colour; the others are used under their own key. */
@@ -280,10 +334,12 @@ export function themeVars(theme) {
     '--bg-input': alpha(c.field, 0.42),
     '--float': alpha(c.menu, glass.float),
     '--head': alpha(c.menu, Math.max(0.35, glass.card)),
+    '--tint': `${tintOf(c) * 100}%`,
     '--blur': `${glass.blur}px`,
     '--on-accent': onColor(c.accent),
     '--on-go': onColor(c.go),
     '--on-stop': onColor(c.stop),
+    '--on-fill': onColor(contrast(rgbOf(c.fill1), [255, 255, 255]) < contrast(rgbOf(c.fill2), [255, 255, 255]) ? c.fill1 : c.fill2),
   };
   for (const key of Object.keys(c)) {
     if (!['glow1', 'glow2', 'card', 'field'].includes(key)) vars[`--${CSS_NAME[key] ?? key}`] = c[key];
@@ -297,18 +353,26 @@ export function themeVars(theme) {
 export const READABLE = 4.5;
 
 // Colours that are only ever a fill, with the least contrast they need to be seen.
-const FILLS = { chart: 2, study: 2, go: 1.5, stop: 1.5 };
+const FILLS = {
+  chart: 2, study: 2, chart2: 1.5, chart3: 1.5, go: 1.5, stop: 1.5, fill1: 1.5, fill2: 1.5,
+};
 
 // Written straight on the page too. Everything else only ever sits on a card or in a dialog.
 const ON_PAGE = new Set(['text', 'textDim', 'textMute', 'accent', 'warn']);
+
+// On the coloured cards of the Vivid style.
+const ON_TINT = new Set(['text', 'textDim', 'textMute', 'money', 'good', 'bad']);
+const tintOf = (c) => (isLight(c.bg) ? 0.18 : 0.28);
 
 /** The backgrounds a colour can end up on, at each glow's brightest. */
 function surfaces(theme, c, key) {
   const glass = glassOf(theme);
   const base = rgbOf(c.bg);
   const pages = [base, over(rgbOf(c.glow1), glass.glow, base), over(rgbOf(c.glow2), glass.glow, base)];
-  return [...(ON_PAGE.has(key) ? pages : []),
-    ...pages.map((p) => over(rgbOf(c.card), glass.card, p)), over(rgbOf(c.menu), glass.float, base)];
+  const cards = pages.map((p) => over(rgbOf(c.card), glass.card, p));
+  const tinted = theme.glass === 'vivid' && ON_TINT.has(key)
+    ? ['tint1', 'tint2', 'tint3', 'tint4'].map((t) => over(rgbOf(c[t]), tintOf(c), cards[0])) : [];
+  return [...(ON_PAGE.has(key) ? pages : []), ...cards, ...tinted, over(rgbOf(c.menu), glass.float, base)];
 }
 
 const worst = (rgb, all) => Math.min(...all.map((s) => contrast(rgb, s)));
@@ -323,7 +387,7 @@ export function hardToRead(theme) {
   const found = [];
   for (const part of PARTS) {
     if (part.id === 'background' || part.id === 'cards') continue;
-    for (const [key] of part.colors) {
+    for (const [key] of colorsOf(part, theme)) {
       const need = FILLS[key] ?? READABLE;
       const all = surfaces(theme, c, key);
       const ratio = worst(rgbOf(c[key]), all);
@@ -355,8 +419,9 @@ export function applyTheme(raw, root = document.documentElement) {
   const vars = themeVars(theme);
   root.dataset.glass = theme.glass;
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
-  const scheme = luminance(rgbOf(vars['--bg'])) > 0.35 ? 'light' : 'dark';
+  const scheme = isLight(vars['--bg']) ? 'light' : 'dark';
   root.style.colorScheme = scheme;
+  root.dataset.scheme = scheme;
   if (root !== document.documentElement) return;
   try {
     localStorage.setItem(PAINT_KEY, JSON.stringify({ glass: theme.glass, scheme, vars }));
