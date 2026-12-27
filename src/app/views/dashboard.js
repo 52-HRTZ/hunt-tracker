@@ -34,10 +34,10 @@ export function renderDashboard(root, ctx) {
   const kpis = el('div', { class: 'stat-grid hero-grid' },
     statTile('Focused Time', formatDuration(now.focusedMs), { sub: compare('focusedMs', formatDuration) }),
     statTile('Paid Bounty', money(now.paidBounty, currency), { tone: 'money', sub: compareMoney('paidBounty') }),
-    statTile('$ / Focused Hour', now.perHour != null ? money(now.perHour, currency) : '—', {
+    statTile('$ / Hunting Hour', now.perHour != null ? money(now.perHour, currency) : '—', {
       tone: 'money',
       sub: compareMoney('perHour'),
-      title: 'Bounty paid in this period divided by hours focused in this period',
+      title: 'Bounty paid in this period divided by the hours spent on anything but Study',
     }));
 
   const streak = currentStreak(sessions);

@@ -20,6 +20,12 @@ import {
   startOfDay, endOfDay, startOfWeek, startOfMonth, startOfQuarter, startOfYear,
 } from './time.js';
 
+/**
+ * Time that can earn a bounty: everything except Study. $/hour divides by this,
+ * so an evening of learning does not make the hunting look worse.
+ */
+const huntMsOf = (s) => (s.activity === STUDY_ACTIVITY ? 0 : (s.durationMs || 0));
+
 const inRange = (ts, from, to) => ts != null && ts >= from && ts < to;
 
 /** Sum money in integer cents, then convert back — avoids float drift on totals. */
@@ -82,12 +88,13 @@ export function paidAtOf(finding) {
 
 /**
  * The headline block: Focused Time, Sessions, Findings, Reports,
- * Paid Findings, Paid Bounty, $/Focused Hour, Hours/Finding.
+ * Paid Findings, Paid Bounty, $/Hunting Hour, Hours/Finding.
  */
 export function summarize({ sessions = [], findings = [], from = 0, to = Number.MAX_SAFE_INTEGER } = {}) {
   const inSessions = sessions.filter((s) => inRange(s.startTime, from, to));
   const focusedMs = inSessions.reduce((acc, s) => acc + (s.durationMs || 0), 0);
   const hours = hoursOf(focusedMs);
+  const huntHours = hoursOf(inSessions.reduce((acc, s) => acc + huntMsOf(s), 0));
 
   const created = findings.filter((f) => inRange(f.createdAt, from, to));
   const reported = findings.filter((f) => inRange(reportedAt(f), from, to));
@@ -121,7 +128,7 @@ export function summarize({ sessions = [], findings = [], from = 0, to = Number.
     paidBounty,
     // Guarded divisions: with no hours or no findings these read as null and the
     // UI shows "—" rather than Infinity or NaN.
-    perHour: hours > 0 ? paidBounty / hours : null,
+    perHour: huntHours > 0 ? paidBounty / huntHours : null,
     hoursPerFinding: created.length > 0 ? hours / created.length : null,
     avgBounty: priced.length ? paidBounty / priced.length : null,
     signalRate: resolved.length ? accepted.length / resolved.length : null,
@@ -164,7 +171,7 @@ export function byProgram(sessions, findings, programs) {
       map.set(id, {
         id,
         label: id ? (names.get(id) ?? 'Deleted program') : 'No program',
-        value: 0, sessions: 0, findings: 0, paidFindings: 0, bounty: 0,
+        value: 0, huntMs: 0, sessions: 0, findings: 0, paidFindings: 0, bounty: 0,
       });
     }
     return map.get(id);
@@ -172,6 +179,7 @@ export function byProgram(sessions, findings, programs) {
   for (const s of sessions) {
     const r = row(s.programId ?? null);
     r.value += s.durationMs || 0;
+    r.huntMs += huntMsOf(s);
     r.sessions += 1;
   }
   for (const f of findings) {
@@ -183,7 +191,7 @@ export function byProgram(sessions, findings, programs) {
     }
   }
   for (const r of map.values()) {
-    r.perHour = r.value > 0 ? r.bounty / hoursOf(r.value) : null;
+    r.perHour = r.huntMs > 0 ? r.bounty / hoursOf(r.huntMs) : null;
   }
   return toSortedRows(map);
 }
@@ -275,12 +283,13 @@ export function seriesBounds(period, range, sessions, findings) {
 export function monthlySeries(sessions, findings) {
   const map = new Map();
   const row = (key) => {
-    if (!map.has(key)) map.set(key, { key, focusedMs: 0, sessions: 0, findings: 0, reports: 0, bounty: 0 });
+    if (!map.has(key)) map.set(key, { key, focusedMs: 0, huntMs: 0, sessions: 0, findings: 0, reports: 0, bounty: 0 });
     return map.get(key);
   };
   for (const s of sessions) {
     const r = row(monthKey(s.startTime));
     r.focusedMs += s.durationMs || 0;
+    r.huntMs += huntMsOf(s);
     r.sessions += 1;
   }
   for (const f of findings) {
@@ -452,7 +461,35 @@ export function knownTopics(sessions) {
   return [...seen.values()];
 }
 
+/** The study facts for one year. Anything without data is null. */
+export function studyReview(year, sessions) {
+  const { from, to } = monthRange(String(year));
+  const inYear = studySessions(sessions).filter((s) => inRange(s.startTime, from, to));
+  const months = monthlySeries(inYear, []);
+  const days = new Map();
+  for (const s of inYear) days.set(s.date, (days.get(s.date) ?? 0) + (s.durationMs || 0));
+  return {
+    sessions: inYear,
+    months,
+    topics: byTopic(inYear),
+    bestMonth: topRow(months, 'focusedMs'),
+    bestDay: topRow([...days].map(([key, ms]) => ({ key, ms })), 'ms'),
+    bestWeekday: bestWeekday(inYear),
+    longestStreak: longestStreak(inYear),
+    longestSession: topRow(inYear, 'durationMs'),
+  };
+}
+
 /* ----------------------------------------------------------------- year -- */
+
+/** The row with the highest value above zero, or null. */
+const topRow = (rows, key) => rows.reduce((b, r) => (r[key] > (b?.[key] ?? 0) ? r : b), null);
+
+function bestWeekday(sessions) {
+  const weekdays = Array.from({ length: 7 }, (_, day) => ({ day, ms: 0 }));
+  for (const s of sessions) weekdays[new Date(s.startTime).getDay()].ms += s.durationMs || 0;
+  return topRow(weekdays, 'ms');
+}
 
 /** The "year in review" facts. Anything without data is null. */
 export function yearReview(year, sessions, findings, programs) {
@@ -460,20 +497,16 @@ export function yearReview(year, sessions, findings, programs) {
   const inYear = sessions.filter((s) => inRange(s.startTime, from, to));
   const paid = findings.filter((f) => f.status === 'paid' && f.bounty > 0 && inRange(paidAtOf(f), from, to));
   const months = monthlySeries(inYear, findings).filter((m) => m.key.startsWith(`${year}-`));
-  const top = (rows, key) => rows.reduce((b, r) => (r[key] > (b?.[key] ?? 0) ? r : b), null);
-
-  const weekdays = Array.from({ length: 7 }, (_, day) => ({ day, ms: 0 }));
-  for (const s of inYear) weekdays[new Date(s.startTime).getDay()].ms += s.durationMs || 0;
 
   return {
     months,
-    bestMonthByTime: top(months, 'focusedMs'),
-    bestMonthByBounty: top(months, 'bounty'),
-    bestWeekday: top(weekdays, 'ms'),
+    bestMonthByTime: topRow(months, 'focusedMs'),
+    bestMonthByBounty: topRow(months, 'bounty'),
+    bestWeekday: bestWeekday(inYear),
     longestStreak: longestStreak(inYear),
-    topProgram: top(byProgram([], paid, programs), 'bounty'),
-    topType: top(byType(paid), 'bounty'),
-    biggestBounty: top(paid, 'bounty'),
+    topProgram: topRow(byProgram([], paid, programs), 'bounty'),
+    topType: topRow(byType(paid), 'bounty'),
+    biggestBounty: topRow(paid, 'bounty'),
   };
 }
 

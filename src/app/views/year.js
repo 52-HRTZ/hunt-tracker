@@ -14,35 +14,60 @@ import { goalCard, openNewGoal, renderGoalDialog } from './goals.js';
 
 const ui = { year: null };
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/* Shared with Study, which shows one year in the same shape. */
+
+export function yearCaption(year) {
+  const thisYear = new Date().getFullYear();
+  if (year === thisYear) return 'The year so far';
+  return year > thisYear ? 'Not started yet' : 'The whole year';
+}
+
+/** While a year is running, it is compared with the same stretch of the last one. */
+export function lastYearRange(year) {
+  const { from, to } = monthRange(String(year - 1));
+  if (year !== new Date().getFullYear()) return { from, to };
+  return { from, to: Math.min(to, new Date(new Date().setFullYear(year - 1)).getTime()) };
+}
+
+export function yearButtons(year, go) {
+  return [
+    el('button', { class: 'btn-sm', onClick: () => go(year - 1) }, `← ${year - 1}`),
+    // Next year is reachable so its goals can be set before it starts.
+    el('button', {
+      class: 'btn-sm', disabled: year > new Date().getFullYear() || null, onClick: () => go(year + 1),
+    }, `${year + 1} →`),
+  ];
+}
+
+/** Rows of [label, [value, detail]]. */
+export function factGrid(facts) {
+  return el('div', { class: 'fact-grid' }, facts.map(([label, [value, detail]]) => el('div', { class: 'fact' },
+    el('div', { class: 'stat-label' }, label),
+    el('div', { class: 'fact-value truncate', title: value }, value),
+    el('div', { class: 'dim truncate', title: detail }, detail))));
+}
 
 export function renderYear(root, ctx) {
-  const { programs, sessions, moneyFindings: findings, settings, goals, onDayChange } = ctx;
+  const { programs, sessions, moneyFindings: findings, settings, goals } = ctx;
   const currency = settings.defaultCurrency;
   const thisYear = new Date().getFullYear();
   const year = ui.year ?? thisYear;
   const range = monthRange(String(year));
 
-  // While a year is running, compare it with the same stretch of the last one.
-  const lastRange = monthRange(String(year - 1));
-  const lastTo = year === thisYear
-    ? Math.min(range.from, new Date(new Date().setFullYear(year - 1)).getTime()) : lastRange.to;
   const now = summarize({ sessions, findings, ...range });
-  const before = summarize({ sessions, findings, from: lastRange.from, to: lastTo });
+  const before = summarize({ sessions, findings, ...lastYearRange(year) });
   const compare = (key, format) => deltaBadge(now[key], before[key], { label: String(year - 1), format });
   const compareMoney = (key) => (isPrivate() ? null : compare(key, (v) => money(v, currency)));
 
-  const go = (next) => { ui.year = next; ctx.rerender(); };
   const yearGoals = goals.filter((g) => g.month === String(year));
 
   root.append(...[
     el('div', { class: 'view-head' },
-      el('div', {}, el('h2', {}, String(year)),
-        el('div', { class: 'dim' }, year === thisYear ? 'The year so far' : (year > thisYear ? 'Not started yet' : 'The whole year'))),
+      el('div', {}, el('h2', {}, String(year)), el('div', { class: 'dim' }, yearCaption(year))),
       el('div', { class: 'day-nav' },
-        el('button', { class: 'btn-sm', onClick: () => go(year - 1) }, `← ${year - 1}`),
-        // Next year is reachable so its goals can be set before it starts.
-        el('button', { class: 'btn-sm', disabled: year > thisYear || null, onClick: () => go(year + 1) }, `${year + 1} →`),
+        yearButtons(year, (next) => { ui.year = next; ctx.rerender(); }),
         el('button', { class: 'btn-primary btn-sm', onClick: () => openNewGoal(ctx, { month: String(year) }) }, '+ Yearly goal'))),
     el('div', { class: 'stat-grid' },
       statTile('Focused Time', formatDuration(now.focusedMs), { sub: compare('focusedMs', formatDuration) }),
@@ -50,15 +75,12 @@ export function renderYear(root, ctx) {
       statTile('Findings', num(now.findings), { sub: compare('findings', num) }),
       statTile('Reports', num(now.reports), { sub: compare('reports', num) }),
       statTile('Paid Bounty', money(now.paidBounty, currency), { tone: 'money', sub: compareMoney('paidBounty') }),
-      statTile('$ / Focused Hour', now.perHour != null ? money(now.perHour, currency) : '—', { tone: 'money', sub: compareMoney('perHour') })),
+      statTile('$ / Hunting Hour', now.perHour != null ? money(now.perHour, currency) : '—', { tone: 'money', sub: compareMoney('perHour') })),
     currencyNote(findings, range),
     sectionCard(`Goals · ${year}`, yearGoals.length
       ? el('div', { class: 'goal-list' }, yearGoals.map((g) => goalCard(g, ctx)))
       : el('div', { class: 'empty empty-compact' }, `No goals for ${year} yet`)),
-    sectionCard('Activity Map', activityMap(year, sessions, settings.weekStartsOn, (key) => {
-      onDayChange(key);
-      location.hash = `day/${key}`;
-    })),
+    sectionCard('Activity Map', activityMap(year, sessions, ctx)),
     ...review(),
   ].filter(Boolean));
 
@@ -79,10 +101,7 @@ export function renderYear(root, ctx) {
 
     return [
       sectionCard('Year in Review', facts.length
-        ? el('div', { class: 'fact-grid' }, facts.map(([label, [value, detail]]) => el('div', { class: 'fact' },
-          el('div', { class: 'stat-label' }, label),
-          el('div', { class: 'fact-value truncate', title: value }, value),
-          el('div', { class: 'dim truncate', title: detail }, detail))))
+        ? factGrid(facts)
         : el('div', { class: 'empty empty-compact' }, 'Nothing recorded in this year')),
       sectionCard('Month by Month', table(
         ['Month',
@@ -97,7 +116,7 @@ export function renderYear(root, ctx) {
           num(m.findings),
           num(m.reports),
           el('span', { class: m.bounty ? 'tone-money' : 'dim' }, amount(m.bounty)),
-          m.focusedMs > 0 ? amount(m.bounty / hoursOf(m.focusedMs)) : '—',
+          m.huntMs > 0 ? amount(m.bounty / hoursOf(m.huntMs)) : '—',
         ]),
         { emptyText: 'Nothing recorded in this year' },
       )),
@@ -105,8 +124,16 @@ export function renderYear(root, ctx) {
   }
 }
 
-/** Every day of the year as a square, darker to brighter with hours focused. */
-function activityMap(year, sessions, weekStartsOn, onPick) {
+/**
+ * Every day of the year as a square, darker to brighter with hours logged.
+ * Picking a day opens its sessions on the Dashboard.
+ */
+export function activityMap(year, sessions, ctx, { tone = '' } = {}) {
+  const { weekStartsOn } = ctx.settings;
+  const onPick = (key) => {
+    ctx.onDayChange(key);
+    location.hash = `day/${key}`;
+  };
   const days = dailySeries(sessions, [], `${year}-01-01`, `${year}-12-31`);
   const today = dateKey();
   const LIMITS = [1, 2, 4]; // hours
@@ -129,7 +156,7 @@ function activityMap(year, sessions, weekStartsOn, onPick) {
       : el('span', { class: `map-day${d.key > today ? ' is-future' : ''}`, title: text, style });
   });
 
-  return el('div', {},
+  return el('div', { class: tone ? `map-${tone}` : null },
     el('div', { class: 'map-scroll' }, el('div', { class: 'map-grid' }, months, cells)),
     el('div', { class: 'map-legend dim' },
       'Less', [0, 1, 2, 3, 4].map((n) => el('span', { class: `map-day level-${n}` })), 'More',

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   convertFindings, unconvertedTotals, summarize, longestStreak, byTopic, knownTopics,
-  studySessions, goalProgress, daysInMonth, monthRange, yearReview,
+  studySessions, goalProgress, daysInMonth, monthRange, yearReview, studyReview,
+  byProgram, monthlySeries,
 } from '../src/lib/analytics.js';
 import { previousRange, sessionTimes, formatMonthLong } from '../src/lib/time.js';
 import { makeSession, makeGoal, makeFinding } from '../src/lib/models.js';
@@ -90,4 +91,34 @@ test('the year in review picks real records and stays null without data', () => 
   const empty = yearReview(2025, sessions, [paid], []);
   assert.equal(empty.bestMonthByTime, null);
   assert.equal(empty.biggestBounty, null);
+});
+
+test('$/hour leaves study time out everywhere it is shown', () => {
+  const sessions = [
+    session(at(2027, 1, 4, 9), 120, { activity: 'hunt', programId: 'p1' }),
+    session(at(2027, 1, 5, 9), 180, { activity: 'study', programId: 'p1' }),
+  ];
+  const findings = [makeFinding({ status: 'paid', programId: 'p1', bounty: 100, createdAt: at(2027, 1, 4), paidAt: at(2027, 1, 6) })];
+  const s = summarize({ sessions, findings });
+  assert.equal(s.perHour, 50);
+  assert.equal(s.focusedHours, 5, 'focused time still includes study');
+  assert.equal(byProgram(sessions, findings, [])[0].perHour, 50);
+  assert.equal(monthlySeries(sessions, findings)[0].huntMs, 2 * 3600000);
+  assert.equal(summarize({ sessions: sessions.slice(1), findings }).perHour, null);
+});
+
+test('the study review covers study sessions of that year only', () => {
+  const r = studyReview(2027, [
+    session(at(2027, 3, 1, 9), 60, { activity: 'study', topic: 'OAuth' }),
+    session(at(2027, 3, 1, 12), 30, { activity: 'study', topic: 'Java' }),
+    session(at(2027, 4, 2, 9), 80, { activity: 'study', topic: 'OAuth' }),
+    session(at(2027, 4, 3, 9), 600, { activity: 'hunt' }),
+    session(at(2026, 4, 3, 9), 600, { activity: 'study', topic: 'Old' }),
+  ]);
+  assert.equal(r.sessions.length, 3);
+  assert.equal(r.topics[0].label, 'OAuth');
+  assert.equal(r.bestMonth.key, '2027-03');
+  assert.equal(r.bestDay.key, '2027-03-01');
+  assert.equal(r.longestSession.durationMs, 80 * 60000);
+  assert.equal(studyReview(2025, []).bestDay, null);
 });

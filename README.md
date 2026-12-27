@@ -80,7 +80,7 @@ time-to-payment and program response time computable without replaying history.
 Headline, per period (Today / Week / Month / Quarter / Year / All Time):
 
 `Focused Time` · `Sessions` · `Findings` · `Reports` · `Paid Findings` ·
-`Paid Bounty` · `$/Focused Hour` · `Hours/Finding`
+`Paid Bounty` · `$/Hunting Hour` · `Hours/Finding`
 
 Breakdowns: time by activity, time by program, findings by type, findings by
 severity, bounty by program, bounty by type, finding pipeline by status.
@@ -91,12 +91,12 @@ payment date), monthly rollup table.
 Lifecycle: discovery → report, report → triage, triage → payment,
 discovery → paid, and per-program response time.
 
-The Dashboard compares Focused Time, Paid Bounty and `$/Focused Hour` with the
+The Dashboard compares Focused Time, Paid Bounty and `$/Hunting Hour` with the
 previous period up to the same point, so a half-finished month is never measured
 against a whole one.
 
-Study time is the sessions logged under the Study activity. It still counts
-toward Focused Time and `$/Focused Hour`.
+Study time is the sessions logged under the Study activity. It counts toward
+Focused Time but not `$/Hunting Hour`, which divides by all other time.
 
 ## Backups
 

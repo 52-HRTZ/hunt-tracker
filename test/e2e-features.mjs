@@ -488,7 +488,7 @@ await check('the eye toggle masks every amount, and time stays visible', async (
   await page.waitForTimeout(400);
   const after = await read();
   assert(after['Paid Bounty'] === '••••', `bounty not masked: ${after['Paid Bounty']}`);
-  assert(after['$ / Focused Hour'] === '••••', `rate not masked: ${after['$ / Focused Hour']}`);
+  assert(after['$ / Hunting Hour'] === '••••', `rate not masked: ${after['$ / Hunting Hour']}`);
   assert(after['Focused Time'] === before['Focused Time'], 'time must stay visible');
   assert(after.Sessions === before.Sessions, 'session count must stay visible');
   assert(after.Findings === before.Findings, 'finding count must stay visible');
@@ -1301,6 +1301,7 @@ await check('Study times a topic and leaves the hunting picks alone', async () =
   await page.waitForTimeout(300);
   const topics = await page.textContent('.panel:has(h3:text("Time by Topic"))');
   assert(/OAuth flows\s*25m/.test(topics), `topic time missing: ${topics}`);
+  assert(await page.$$eval('.map-study .map-grid button', (ns) => ns.length) > 0, 'the study map should mark the day');
   const after = await page.evaluate(async () => (await (await import('./../lib/store.js')).getPrefs()).lastActivity);
   assert(after === before, `the popup would now default to ${after}`);
 });

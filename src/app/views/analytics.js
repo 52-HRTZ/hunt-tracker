@@ -43,9 +43,9 @@ export function renderAnalytics(root, ctx) {
       sub: s.avgBounty != null ? `avg ${money(s.avgBounty, currency)}` : null,
     }),
     statTile('Paid Bounty', money(s.paidBounty, currency, { compact: true }), { tone: 'money' }),
-    statTile('$ / Focused Hour', s.perHour != null ? money(s.perHour, currency) : '—', {
+    statTile('$ / Hunting Hour', s.perHour != null ? money(s.perHour, currency) : '—', {
       tone: 'money',
-      title: 'Bounty paid in this period divided by hours focused in this period',
+      title: 'Bounty paid in this period divided by the hours spent on anything but Study',
     }),
     statTile('Hours / Finding', s.hoursPerFinding != null ? num(s.hoursPerFinding, 1) : '—', {
       title: 'Focused hours spent per finding discovered',
@@ -168,7 +168,7 @@ export function renderAnalytics(root, ctx) {
         { label: 'Bounty', align: 'right' },
         { label: '$/Hour', align: 'right' }],
       months.map((m) => {
-        const hours = hoursOf(m.focusedMs);
+        const hours = hoursOf(m.huntMs);
         return [
           formatMonthLong(m.key),
           formatDuration(m.focusedMs),

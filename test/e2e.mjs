@@ -366,7 +366,7 @@ await check('analytics renders every KPI', async () => {
   await app.waitForTimeout(150);
   const labels = await app.$$eval('.stat-label', (ns) => ns.map((n) => n.textContent));
   for (const expected of ['Focused Time', 'Sessions', 'Findings', 'Reports',
-    'Paid Findings', 'Paid Bounty', '$ / Focused Hour', 'Hours / Finding']) {
+    'Paid Findings', 'Paid Bounty', '$ / Hunting Hour', 'Hours / Finding']) {
     assert.ok(labels.includes(expected), `missing KPI: ${expected}`);
   }
 });
@@ -379,7 +379,7 @@ await check('the KPI values are computed, not blank', async () => {
   assert.equal(values['Paid Bounty'], '$2,250');   // 1500 + 750, paid only
   assert.equal(values['Paid Findings'], '2');
   assert.equal(values.Findings, '7');              // 6 seeded + 1 created in the popup
-  assert.match(values['$ / Focused Hour'], /^\$\d/);
+  assert.match(values['$ / Hunting Hour'], /^\$\d/);
   assert.match(values['Hours / Finding'], /^\d/);
 });
 

@@ -49,7 +49,7 @@ export function goalCard(goal, ctx) {
   const { programs, sessions, moneyFindings: findings, settings, reload } = ctx;
   const currency = settings.defaultCurrency;
   const scope = goal.type === 'study'
-    ? 'Study'
+    ? `Study · ${formatMonthLong(goal.month)}`
     : programLabel(goal.programId, programs.find((p) => p.id === goal.programId)?.name, { noneLabel: 'All hunting' });
   const p = goalProgress(goal, sessions, findings);
   const type = GOAL_TYPE_BY_ID[goal.type];

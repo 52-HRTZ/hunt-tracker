@@ -114,7 +114,7 @@ test('bounty is attributed to the month it was PAID, not the month it was found'
   assert.equal(months['2026-09'], 1250);
 });
 
-test('$/focused hour and hours/finding are derived, not entered', () => {
+test('$/hunting hour and hours/finding are derived, not entered', () => {
   const sessions = sept6Sessions(); // 5h 40m = 5.666.. h
   const findings = [
     makeFinding({ status: 'paid', bounty: 500, createdAt: at(2026, 9, 6, 12), paidAt: at(2026, 9, 6, 18) }),
@@ -122,7 +122,7 @@ test('$/focused hour and hours/finding are derived, not entered', () => {
   const { from, to } = T.periodRange('all');
   const s = A.summarize({ sessions, findings, from, to });
   assert.equal(s.focusedHours.toFixed(4), (340 / 60).toFixed(4));
-  assert.equal(s.perHour.toFixed(2), '88.24');       // 500 / 5.6667
+  assert.equal(s.perHour.toFixed(2), '127.66');      // 500 / 3.9167: the 1h 45m of study is left out
   assert.equal(s.hoursPerFinding.toFixed(2), '5.67'); // 5.6667 / 1
   assert.equal(s.avgBounty, 500);
 });

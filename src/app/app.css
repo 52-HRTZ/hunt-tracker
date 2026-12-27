@@ -152,6 +152,7 @@
   border-radius: var(--radius);
   padding: 14px 16px 16px;
 }
+.panel-actions { display: flex; gap: 8px; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .panel-head h3 { font-size: 13px; font-weight: 650; letter-spacing: 0.02em; color: var(--text-dim);
   text-transform: uppercase; }
@@ -425,6 +426,11 @@
 .map-day.level-2, .map-day.level-2:hover:not(:disabled) { background: #96450f; }
 .map-day.level-3, .map-day.level-3:hover:not(:disabled) { background: #d05f12; }
 .map-day.level-4, .map-day.level-4:hover:not(:disabled) { background: #fb923c; }
+/* Study has its own colour everywhere, so its map does too. */
+.map-study .level-1, .map-study .level-1:hover:not(:disabled) { background: #54400f; }
+.map-study .level-2, .map-study .level-2:hover:not(:disabled) { background: #8a6712; }
+.map-study .level-3, .map-study .level-3:hover:not(:disabled) { background: #c79516; }
+.map-study .level-4, .map-study .level-4:hover:not(:disabled) { background: #fcd34d; }
 .map-legend { display: flex; align-items: center; gap: 5px; font-size: 11px; margin-top: 10px; }
 .map-legend .map-day { width: 12px; }
 
